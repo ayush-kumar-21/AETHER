@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"rsc.io/pdf"
+	"github.com/ledongthuc/pdf"
 )
 
 // The URL comes from a search engine and the body reaches a prompt, so this is

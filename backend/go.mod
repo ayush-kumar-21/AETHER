@@ -5,8 +5,8 @@ go 1.26
 toolchain go1.26.6
 
 require (
+	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
 	modernc.org/sqlite v1.56.0
-	rsc.io/pdf v0.1.1
 )
 
 require (

@@ -14,8 +14,9 @@ package rag
 // comes out. A hand-rolled version would not fail loudly on the formats it did
 // not implement — it would emit plausible-looking garbage into an evidence
 // block, which is the worst possible failure for something whose entire job is
-// being citable. rsc.io/pdf is pure Go with zero transitive dependencies, so
-// the supply-chain surface stays effectively unchanged.
+// being citable. ledongthuc/pdf is a maintained fork of rsc.io/pdf (same API,
+// zero transitive dependencies) kept for exactly this reason: the original is
+// unmaintained and carries an unfixed stack-overflow DoS, GO-2026-5781.
 
 import (
 	"bytes"
@@ -25,7 +26,7 @@ import (
 	"strings"
 	"unicode"
 
-	"rsc.io/pdf"
+	"github.com/ledongthuc/pdf"
 )
 
 const (
