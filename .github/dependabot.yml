@@ -1,0 +1,32 @@
+version: 2
+
+updates:
+  # Actions are pinned by major tag, so this is what catches a deprecated
+  # runner image or a major bump that would otherwise fail a release at
+  # exactly the wrong moment.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    commit-message:
+      prefix: "ci"
+    labels: ["dependencies", "ci"]
+
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+    labels: ["dependencies"]
+    groups:
+      # One PR for the tooling; these move often and rarely break anything.
+      dev-tooling:
+        patterns: ["ruff", "mypy", "pytest*", "pyinstaller"]
+    ignore:
+      # A Qt minor bump rewrites widget rendering behaviour across the UI.
+      - dependency-name: "PySide6"
+        update-types: ["version-update:semver-major"]

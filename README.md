@@ -1,0 +1,581 @@
+# Aether
+
+[![CI](https://github.com/ayush-kumar-21/aether-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush-kumar-21/aether-agent/actions/workflows/ci.yml)
+[![Go 1.26+](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg)](https://go.dev/dl/)
+
+A cross-platform AI desktop automation agent driven by remote models.
+
+Aether is a Spotlight-style floating command bar that reads your screen, talks to
+you, and drives your desktop. Nothing is downloaded and nothing is compiled:
+three models on Groq — one that reads the screen, one that reasons, one
+that answers fast — split the work behind a single key.
+
+```
+┌──────────────────────────────────────────────────┐
+│  ⌘  text Priya saying I'm running late           │
+└──────────────────────────────────────────────────┘
+```
+
+The bar has a second shape. If you would rather see what Aether can do than
+guess at it, the panel button opens a skills view — a card per capability,
+and picking one drops you back into the bar with the sentence already
+started. It is browse-only: there is still exactly one place a task is
+submitted from.
+
+---
+
+## Contents
+
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Install](#install)
+- [First run](#first-run)
+- [macOS permissions](#macos-permissions)
+- [Hybrid mode (optional)](#hybrid-mode-optional)
+- [Memory](#memory)
+- [Family-friendly by default](#family-friendly-by-default)
+- [Platform support](#platform-support)
+- [Configuration](#configuration)
+- [Development](#development)
+- [Releases](#releases)
+- [Privacy](#privacy)
+- [Troubleshooting](#troubleshooting)
+
+---
+
+## How it works
+
+Every message is routed down the first of four paths that fits. The ordering is
+the design: the most precise mechanism gets first refusal, and the vision loop —
+the least predictable one — is the last resort.
+
+| # | Path | What it does |
+|---|------|--------------|
+| — | **Safety gate** | Abusive, explicit or aggressive input is answered with a request to rephrase and goes no further. Ahead of routing rather than inside the chat path, because the case that matters is the messaging skill: an unfiltered message there is not merely answered, it is *delivered* to someone else's phone under your name. |
+| 0 | **Skill** | A native scripted integration handles the request end to end (send an iMessage, send an email). Tried first because a scripted send is *exact* where a simulated click is a guess. |
+| 1 | **Conversation** | The model answers directly. No screenshot, no planning. Optionally grounded in web search results. |
+| 2 | **Automation** | A deterministic planner emits concrete steps (open app, type, hotkey) and the dispatcher executes them. |
+| 3 | **Hybrid** | The planner handles the known part, then a vision loop reads the screen — on-device OCR locates every label in the captured frame — and clicks the ones that match the remaining goal. |
+
+Threading is strict: the backend's main thread only ever reads commands. All
+inference, network I/O and OS automation happen on background daemon threads
+and report back through `WorkerSignals`, which the bridge forwards to the
+frontend as JSON lines.
+
+### Kill switch
+
+Automation can always be stopped with a global hotkey, even while Aether is
+driving another app:
+
+| Platform | Hotkey |
+|----------|--------|
+| macOS | <kbd>⌘</kbd> + <kbd>⇧</kbd> + <kbd>K</kbd> |
+| Windows / Linux | <kbd>Ctrl</kbd> + <kbd>⇧</kbd> + <kbd>K</kbd> |
+
+The hotkey is observed, not consumed — whatever else the combination is bound
+to still fires. That is why it is <kbd>K</kbd> rather than <kbd>Q</kbd>:
+<kbd>⌘⇧Q</kbd> is Log Out on macOS and <kbd>Ctrl⇧Q</kbd> quits Firefox on
+Linux, so the old binding ended the session it was meant to rescue.
+
+On macOS the hotkey needs Accessibility permission. Without it the OS will not
+deliver key events at all, so Aether does not start the listener: it logs a
+warning naming the setting and runs without a global kill switch.
+<kbd>Esc</kbd> in the command bar still cancels a running task.
+
+> **Why the listener reads the event directly.** The Python backend used
+> pynput, whose macOS listener converted `NSSystemDefined` events with
+> `+[NSEvent eventWithCGEvent:]` on its own event-tap thread. AppKit's caps-lock
+> transition check inside that call asserts it is running on the main dispatch
+> queue, so toggling Caps Lock aborted the whole process with `SIGTRAP` — a
+> native crash with no traceback at all. The Go tap in
+> [`backend/sys/killswitch.m`](backend/sys/killswitch.m) never converts an event to
+> `NSEvent` and never subscribes to system-defined events: it reads the keycode
+> and flags off the `CGEvent` directly, which is all a modifier chord needs.
+
+### Complex plans ask first
+
+Paths 2 and 3 above hand anything the deterministic planner cannot handle to
+a model, which breaks it into steps. Aether does not just run what comes
+back. A short plan that ends by declaring the goal met runs on its own, but a
+plan longer than five steps, one that does not end in a clear "done", or one
+that hands the rest to the screen-driven vision loop is shown to you first,
+and nothing touches the desktop until you say go:
+
+```
+This looks like a complex one. Here's my plan:
+  1. Launch Safari
+  2. Go to drive.google.com
+  3. Click 'Q3'
+  …then I'll work the rest out from the screen.
+
+↵ to run · esc to cancel
+```
+
+A shell step inside an approved plan still asks again on its own —
+approving a plan approves its shape, not a command string you never read.
+
+If the model decides partway through that it cannot finish something — a
+login it will not drive, a payment, a CAPTCHA — it says so plainly and
+offers to do the part it can:
+
+```
+This needs your banking password, which I won't type.
+
+I can still do this much:
+  1. Open the bank page
+  2. Go to Statements
+
+↵ do that part · esc cancel
+```
+
+Declining either prompt ends the task and nothing runs.
+
+---
+
+## Requirements
+
+- **Go 1.26+** — the backend
+- **[Flutter](https://docs.flutter.dev/get-started/install/macos)** 3.35+ with
+  macOS desktop enabled — the frontend
+- **An API credential** — `GROQ_API_KEY`. See
+  [Models and credentials](#models-and-credentials).
+- No GPU and no model download. The backend has one dependency (a pure-Go
+  SQLite driver) and builds in seconds; the frontend needs Xcode for the macOS
+  toolchain.
+
+---
+
+## Install
+
+The repository is two projects side by side:
+
+```
+aether-agent/
+├── backend/       Go — planner, vision loop, automation, memory
+│   ├── cmd/aether/  entry point onto the JSON-lines bridge
+│   ├── cmd/proxy/   an HTTP harness for driving the backend by hand
+│   ├── sys/         the only door to the OS (cgo: AppKit, CoreGraphics)
+│   └── go.mod
+└── frontend/    Flutter — the floating command bar
+    ├── lib/         Dart: command bar, skills panel, backend client
+    └── macos/       Swift: the window shell and its two shapes
+```
+
+```bash
+git clone https://github.com/ayush-kumar-21/aether-agent.git
+cd aether-agent
+
+# Backend: fetch the one dependency and build
+cd backend && go build ./... && cd ..
+
+# Configure your model credentials — read the comments, they matter
+cp .env.example .env
+
+# Frontend
+cd frontend && flutter pub get
+```
+
+---
+
+## First run
+
+The interface is a Flutter app; the Go binary is its backend and is started
+for you as a child process.
+
+```bash
+cd frontend && flutter run -d macos
+```
+
+To drive the backend on its own — useful for reading the protocol or scripting
+it — run it headless and type JSON at it:
+
+```bash
+cd backend
+echo '{"cmd":"submit","task":"empty the trash"}' | go run ./cmd/aether
+```
+
+There is no first-run download. Aether reads your credentials from `.env` and
+reports at startup exactly which capabilities are live:
+
+```
+Groq (qwen/qwen3.6-27b, text+vision): ENABLED ✓
+```
+
+| Platform | Data directory |
+|----------|----------------|
+| macOS | `~/Library/Application Support/Aether` |
+| Windows | `%APPDATA%\AetherOrg\Aether` |
+| Linux | `~/.local/share/Aether` |
+
+That directory holds two SQLite databases and nothing else. Screenshots are
+never written there — see [Privacy](#privacy).
+
+| File | What it is | Safe to delete |
+|------|-----------|----------------|
+| `memory.db` | What you have told Aether: your name, your contacts, the conversation log | Yes — resets Aether completely |
+| `shortcut_commands.db` | The keyboard-shortcut reference the model is given, seeded from a table compiled into the binary | Yes — the next run rebuilds it |
+
+**Using it:** type into the bar and press <kbd>Enter</kbd>. Press
+<kbd>Esc</kbd> to cancel a running task or close the bar. The model is
+pre-warmed on a background thread at startup, so the first query does not pay
+the load time.
+
+---
+
+## macOS permissions
+
+Aether drives other applications, which macOS gates behind two separate
+consent prompts. **Both must be granted or the corresponding paths fail
+silently-ish** — they log an error and fall back rather than crashing.
+
+Open **System Settings → Privacy & Security** and grant:
+
+| Permission | Needed for | Symptom when missing |
+|------------|-----------|----------------------|
+| **Accessibility** | Synthetic clicks and keystrokes; the kill-switch hotkey | Nothing is clicked or typed; the kill-switch hotkey never fires |
+| **Automation** | AppleScript control of Contacts, Messages, Mail | Skills raise `AppleScriptError`; sending a text or email fails |
+| **Screen Recording** | Screenshots *and* locating anything on screen | Captures come back blank; no element is ever found |
+
+Grant these to whichever binary is actually running Aether. The backend does
+the automation but runs as a *child* of the frontend, so macOS attributes its
+requests to the parent: that is `aether_ui.app` under `flutter run`, not your
+terminal and not the Go binary itself. They are separate grants; approving one
+does not approve another.
+
+---
+
+## Models and credentials
+
+Aether used to bundle a quantized Qwen2-VL and run it through llama.cpp, then
+ran three models through Hugging Face's router. Both arrangements are gone.
+There are three models now and still **one credential**: Groq's endpoint
+speaks the OpenAI dialect, so mixing model families costs nothing but a
+string.
+
+| Slot | Model | Job |
+|---|---|---|
+| vision | `qwen/qwen3.6-27b` | **reading the screen** — one step at a time |
+| reasoning | `openai/gpt-oss-120b` | planning a task, weighing retrieved evidence, answering real questions |
+| chat | `llama-3.1-8b-instant` | greetings, thanks, goodbyes, "what can you do", and the automation-or-not verdict |
+
+```bash
+# .env
+GROQ_API_KEY=...
+```
+
+Get one at [console.groq.com/keys](https://console.groq.com/keys). Current
+model ids are listed at
+[console.groq.com/docs/models](https://console.groq.com/docs/models) — the
+vision default above is preview tier and the one most likely to have moved on
+by the time you read this; a 404 on that slot means check there first.
+
+**Why three.** The jobs are not the same job. Reading a cluttered desktop —
+overlapping windows, a sheet on top of the control you wanted, a greyed-out
+button that looks live — is the one that needs a multimodal checkpoint, and a
+misread there is a click in the wrong place rather than a slightly worse
+sentence. Answering "thanks" is the opposite problem: nothing about it is
+hard and the only thing you can perceive is how long it took, so it goes to
+the smallest, fastest model of the three. Everything in between — planning,
+evidence, questions that have an answer to get wrong — goes to the
+reasoning-distilled model.
+
+**How the chat pair shares a turn.** Chat answers every conversational turn
+first, reasoning included — it is the fast model, and reasoning is reserved
+for the cases that actually need it rather than being the default for any
+open-ended question. Whichever one did *not* answer is the fallback if the
+first comes back empty: two models on one key means a fumbled turn gets a
+genuinely different second attempt rather than a re-run of the first, which
+is the only case where retrying is worth the wait.
+
+**No fine-tuning is involved, and none is planned.** The vision capability is
+trained into the released weights; Aether's job is to prompt it well and to
+hand it measured coordinates from the on-device OCR so a misread degrades to
+the wrong button rather than a click at a coordinate that exists nowhere. A
+LoRA over screen data would also be unreachable from here — Groq serves the
+stock weights.
+
+**Without the key**, Aether still runs deterministic automation — open an
+app, search the web, create a folder — but cannot converse or read the screen.
+It says so at startup rather than failing on your first message.
+
+Each slot is an environment variable — `AETHER_VISION_MODEL`,
+`AETHER_REASONING_MODEL`, `AETHER_CHAT_MODEL` — so trying a model is a restart
+rather than a rebuild. The defaults are listed in
+[`backend/config`](backend/config/config.go). All three run on Groq's cloud
+and are never downloaded; the three model ids are printed at startup, so when
+one of them stops being served the log says which slot to change.
+
+A variable already exported in your shell takes precedence over `.env`.
+
+---
+
+## Memory
+
+Aether keeps two distinct kinds of memory:
+
+- **Rolling conversation memory** — the last few exchanges, trimmed to a token
+  budget, replayed into each prompt.
+- **Durable facts** — a SQLite store of things you have stated about yourself.
+
+Facts are extracted by a deterministic regex grammar, never by asking a model
+to guess. That is a deliberate precision-over-recall trade: a missed fact costs
+nothing because you can restate it, while a *wrong* fact persists across every
+future session and silently corrupts confident-looking answers. Questions
+("what is my name?") assert nothing and are refused outright.
+
+### Memory cannot overrule the world
+
+Everything in the store arrived from one unverified source — you — so it is
+labelled that way in the prompt, and cited evidence outranks it on any question
+about the world.
+
+The distinction that enforces this is whether a stored fact is *about you*.
+Facts about you legitimately skip the web search: nothing on the internet knows
+what you are allergic to, and searching for it returns strangers' medical
+trivia. Claims about the world do not get that exemption, however they were
+phrased when you stated them:
+
+```
+> remember that the capital of Australia is Sydney
+Got it — I'll remember that the capital of Australia is Sydney.
+
+> what is the capital of Australia?
+Canberra has been the capital of Australia since 1913 [1].
+```
+
+Before this rule the second answer was "Sydney". The planted note matched the
+question on token overlap, retrieval was skipped as unnecessary, and the claim
+came back sounding researched. Telling Aether something is not a way to make it
+true — the note is still stored, still yours to inspect or delete, and still
+loses to a source.
+
+You are always in control of it:
+
+| Say | Effect |
+|-----|--------|
+| `remember that I take oat milk` | Store a fact explicitly |
+| `what do you remember about me?` | List everything stored |
+| `forget my phone number` | Delete one fact |
+| `forget everything` | Wipe the store |
+
+`forget it` is treated as a dismissal, not a wipe — an unrecoverable delete
+should never follow from a shrug.
+
+---
+
+## Family-friendly by default
+
+Aether is meant to be usable with someone looking over your shoulder, so this
+is enforced in three places rather than left to the model's manners:
+
+| Where | What it does |
+|-------|--------------|
+| **Input** | A deterministic gate ahead of routing. Abusive, explicit or aggressive messages get a request to rephrase instead of an answer — and, on the messaging path, instead of being sent to a real person. |
+| **Retrieval** | Search runs with safe search at its strictest setting. Evidence is quoted straight into answers, so an explicit result would not merely be seen, it would be *cited*. |
+| **Output** | Every conversational prompt carries a family-friendly rule, covering topics the input gate has no opinion about. |
+
+The gate is a word list, not a model: it decides whether you get an answer at
+all, so it has to be deterministic, work offline and cost nothing. It is tuned
+for precision over recall — matching is word-boundary anchored (which is what
+keeps *Scunthorpe*, *assassin* and *classic* out of it), leetspeak and
+elongation are folded in so `sh1t` and `fuuuck` are not a way around it, and
+mild expletives are deliberately absent. Blocking "damn it, open Safari" would
+be worse than letting it through. Matched terms are never written to the log —
+filtering material out of the system and then logging it leaves it in the
+system.
+
+---
+
+## Platform support
+
+| Feature | macOS | Windows | Linux |
+|---------|:-----:|:-------:|:-----:|
+| Command bar UI | ✅ | ✅ | ✅ |
+| Local inference | ✅ | ✅ | ✅ |
+| Conversation + web-grounded answers | ✅ | ✅ | ✅ |
+| Durable memory | ✅ | ✅ | ✅ |
+| Deterministic automation (type / hotkey / launch) | ✅ | ❌ | ❌ |
+| Screen capture and the vision loop | ✅ | ❌ | ❌ |
+| On-screen element targeting (OCR) | ✅ | ❌ | ❌ |
+| Kill switch | ✅ | ❌ | ❌ |
+| Skills (iMessage, Mail, Contacts) | ✅ | ❌ | ❌ |
+
+**The UI is cross-platform; the automation is not, yet.** All three platforms
+build and run the command bar, hold a conversation, and remember what you told
+them — that half is Go, Dart and SQLite with nothing platform-specific in it.
+
+Everything that touches the desktop is macOS-only today. Element targeting runs
+on Apple's Vision framework, synthetic input on CoreGraphics, and skills on
+AppleScript. The non-macOS builds are the `!darwin` files in
+[`backend/sys`](backend/sys), which fail where they are called rather than
+where they are compiled: capture returns `ErrCaptureRefused`, the OCR detector
+returns empty, `Hotkey` errors, `AvailableKeys` advertises nothing, and
+`StartKillSwitch` reports `false` rather than implying a kill switch that is
+not there. An automation task on Windows or Linux therefore reports a failure;
+it does not silently do nothing.
+
+The native window shells are at parity: `macos/Runner/MainFlutterWindow.swift`,
+`windows/runner/flutter_window.cpp` and `linux/runner/my_application.cc` all
+implement the same `aether/window` method channel, so the bar floats
+borderless and transparent, resizes to its reply, and gets out of the way on
+all three. Under Wayland the compositor places the window itself, so the bar
+lands wherever it decides rather than at the anchor.
+
+---
+
+## Configuration
+
+Runtime behaviour lives in [`backend/config`](backend/config/config.go) — model
+parameters, prompt templates, loop delays and safety caps. The ones worth
+knowing:
+
+| Constant | Default | Meaning |
+|----------|---------|---------|
+| `HFMaxOutputTokens` | `1024` | Generation ceiling per reply |
+| `HFVisionMaxOutputTokens` | `2048` | Ceiling for a vision step, which carries a reasoning sentence too |
+| `ConversationMaxTokens` | `1024` | Generation ceiling for a grounded answer |
+| `MaxVisionSteps` | `40` | Hard cap on the vision rescue loop |
+| `LoopDelay` | `600ms` | Pause between automation iterations |
+| `MemoryRecallLimit` | `5` | Facts injected per turn |
+| `ComplexPlanSteps` | `5` | Plan length above which Aether asks before running it — see [Complex plans ask first](#complex-plans-ask-first) |
+| `VisionImageMaxWidth` | `1280` | Widest image sent to the vision model; OCR still runs at full resolution |
+
+`GROQ_API_KEY` is the only credential Aether reads; the `AETHER_*_MODEL`
+variables above are the only other environment it consults.
+
+---
+
+## Development
+
+```bash
+cd backend                     # every command below runs from here
+
+go test ./...                # the suite
+go vet ./...                 # vet
+gofmt -l .                   # anything needing formatting
+go test -race ./...          # the worker's task state and confirmation handshake
+go test -cover ./...         # coverage
+```
+
+Install the pre-commit hooks to catch locally what CI would catch remotely —
+including a secret scan, so a stray key never reaches a commit:
+
+```bash
+pre-commit install
+```
+
+The frontend has its own toolchain, run from `frontend/`:
+
+```bash
+flutter analyze
+flutter test
+flutter build macos --debug      # the only thing that compiles the Swift
+```
+
+The Go suite needs no display and touches nothing outside the process. The
+three seams that reach outward — the desktop, the messenger and the search
+backend — are interfaces the tests fill in, which is why no test can launch an
+application, photograph a screen, or text a real person.
+
+**Formatting note:** unlike the Python tree this replaced, `gofmt` *is*
+enforced. Go has one canonical layout and no hand-aligned comment columns to
+preserve, so there is nothing to protect from the formatter.
+
+### CI
+
+Every push runs gofmt and vet, a build and test matrix (Linux/macOS/Windows),
+the Flutter analyze/test/build, and a security scan (gitleaks +
+`govulncheck`). macOS is a real runner rather than a cross-build, because it is
+the only platform that compiles the cgo layer. No test makes a real inference
+call — the client is pointed at a local server at the transport boundary.
+
+---
+
+## Releases
+
+Tagging `v*` builds unsigned desktop bundles for macOS (Apple Silicon), Linux
+and Windows, and opens a **draft** GitHub Release with SHA256 checksums.
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The tag must match `Version` in [`backend/config`](backend/config/config.go) — CI
+fails the release otherwise rather than shipping a binary that misreports
+itself. You can dry-run
+the whole build without publishing via the workflow's `workflow_dispatch`
+trigger.
+
+Builds are **not code-signed or notarised**, so macOS will refuse them until
+you clear the quarantine flag:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/Aether.app
+```
+
+---
+
+## Privacy
+
+**Inference is remote. Be clear-eyed about what that means.**
+
+- **Your prompts go to Groq**, along with whatever conversation context Aether
+  has stored about you.
+- **Screenshots of your entire primary display go to Groq** — roughly once
+  per step of a visual automation task, up to `MaxVisionSteps` (40) per task,
+  downscaled to `VisionImageMaxWidth` before upload. That is whatever happens
+  to be visible, including windows unrelated to what you asked for. Hide
+  anything you would not send.
+- **The screen is captured continuously while automation runs, not once per
+  step.** A persistent capture stream ([`backend/sys/recorder.m`](backend/sys/recorder.m))
+  keeps a rolling ~800ms buffer in memory so the loop can tell a slow repaint
+  from a dead control. Nothing in that buffer is encoded or leaves the
+  process — it is read, never uploaded — and only the one frame each step
+  actually captures is the "roughly once per step" above.
+- **No telemetry, no analytics, no account.** Aether itself collects nothing.
+- **Screenshots are never written to disk.** Capture is grab → PNG in RAM →
+  base64 → HTTPS; there is no filesystem call anywhere on that path, which is
+  the only reliable way not to leave one lying around. An older build did write
+  them, so [`sys.PurgeStaleCaptures`](backend/sys/purge.go) runs at startup and
+  deletes anything it left behind.
+- **Memory is a plain SQLite file** in your own data directory. Inspect or
+  delete it at any time.
+
+To reduce what leaves the machine, leave `GROQ_API_KEY` unset: Aether then
+never captures the screen at all and runs deterministic automation only.
+
+---
+
+## Troubleshooting
+
+**"This process is not trusted! Input event monitoring will not be possible."**
+Accessibility permission is missing — see [macOS permissions](#macos-permissions).
+Grant it to the binary actually running Aether, then restart.
+
+**No elements are ever found on screen.**
+Screen Recording permission is missing — locating elements reads the captured
+frame, so a refused capture means an empty list. Aether logs which case it hit
+and leaves the model grounding coordinates off the image alone.
+
+**The font looks wrong.**
+Aether prefers Anthropic Serif, which is not redistributable and therefore not
+bundled. It falls back automatically (typically to Charter) and logs the face
+it settled on. Drop the font files into `frontend/fonts/` to use the real one.
+
+**"No model is configured."**
+`GROQ_API_KEY` is not set. Copy `.env.example` to `.env` and fill it in.
+
+**Groq returns 401/403.**
+The key is invalid or was revoked. Regenerate it at
+[console.groq.com/keys](https://console.groq.com/keys).
+
+**Groq returns 429.**
+The free tier's rate limit (requests or tokens per minute/day) was hit. It
+recovers on its own; no action needed unless it happens constantly, in which
+case a paid plan raises the ceiling.
+
+**Groq returns 404 for the model.**
+That model id is no longer served. The log line names which of the three
+slots it was — vision, reasoning or chat — so point that slot elsewhere with
+the matching `AETHER_*_MODEL` variable. Current model ids are listed at
+[console.groq.com/docs/models](https://console.groq.com/docs/models).

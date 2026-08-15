@@ -1,0 +1,61 @@
+meta {
+  name: 7 App task
+  type: http
+  seq: 7
+}
+
+post {
+  url: {{proxy}}/command?wait=180&until=finished
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "cmd": "submit",
+    "task": "what can you do?"
+  }
+}
+
+assert {
+  res.status: eq 200
+}
+
+tests {
+  const names = res.getBody().events.map((e) => e.event);
+
+  // The loop closed. True even when every model refused, which is the point of
+  // checking it separately from the reply.
+  test("the task reaches finished", function () {
+    expect(names).to.include("finished");
+    expect(names).to.include("busy");
+  });
+
+  // The models actually answered. `error` here is usually billing or a bad
+  // model id, not the app — read the proxy's stderr for the HTTP status.
+  test("the models answered", function () {
+    const failure = res.getBody().events.find((e) => e.event === "error");
+    expect(failure ? failure.text : null).to.equal(null);
+    expect(names).to.include("response");
+  });
+}
+
+docs {
+  End to end through the worker: the classifier reads the task, routes it to the
+  chat slot, and the reply comes back as a `response` event followed by
+  `finished`. That is every layer except the actor.
+
+  The task is deliberately conversational. An automation task ("empty the
+  trash") sends the same command down the same path, but the path ends in
+  synthesised clicks on whatever is on screen when you press send — worth doing
+  by hand, watching, and not from a runner that repeats it.
+
+  A first `submit` is slow: the memory store opens and the app
+  index is scanned on first use. Later ones are not.
+
+  "the models answered" failing while "the task reaches finished" passes is the
+  normal shape of a *credit* problem, not a code one: the loop ran, every slot
+  answered 402, and the worker degraded to an `error` event exactly as designed.
+  Requests 1-4 will start failing within a request or two of this one. Read the
+  proxy's stderr for the HTTP status before suspecting the app.
+}

@@ -1,0 +1,32 @@
+meta {
+  name: 6 App ping
+  type: http
+  seq: 6
+}
+
+post {
+  url: {{proxy}}/command?wait=30&until=pong
+  body: json
+  auth: none
+}
+
+body:json {
+  {
+    "cmd": "ping"
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.events[0].event: eq pong
+}
+
+docs {
+  The whole loop in one request: JSON in on stdin, an event back out on stdout.
+  `until=pong` holds the response open until that event arrives rather than
+  returning an empty list a millisecond early.
+
+  `ping` is answered by the command switch in `cmd/aether` without importing the worker, so this
+  passing means the process and the pipes are healthy — it says nothing yet
+  about the models. Request 7 is what costs credits.
+}

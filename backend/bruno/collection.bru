@@ -1,0 +1,29 @@
+auth {
+  mode: bearer
+}
+
+auth:bearer {
+  token: {{process.env.HF_TOKEN}}
+}
+
+docs {
+  # aether-hf
+
+  Aether has no HTTP surface of its own — the frontend spawns the backend and
+  they speak JSON lines over stdio (see `brain/protocol`). The only HTTP the
+  app makes is *outbound*, to the Hugging Face router, and that is what this
+  collection exercises: the same endpoint, headers and payload shape that
+  `brain/hf`'s complete() builds.
+
+  Run them in order. Each one isolates a different failure the app reports as
+  "no answer":
+
+  1. Token   — is HF_TOKEN valid and does it carry Inference Providers rights
+  2. Chat    — is the chat slot's model reachable on your account
+  3. JSON    — does the reasoning slot honour response_format + reasoning_effort
+  4. Vision  — does the vision slot accept a `data:` image and read pixels
+
+  The token is read from `.env` via the symlinked `.env` here, so it is
+  never written into a `.bru` file. Model ids come from the `hf` environment and
+  must match `brain/config` (or whatever AETHER_*_MODEL you set).
+}

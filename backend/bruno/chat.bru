@@ -1,0 +1,39 @@
+meta {
+  name: 2 Chat
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{base}}/chat/completions
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "model": "{{chat_model}}",
+    "messages": [
+      { "role": "user", "content": "Reply with the single word: pong" }
+    ],
+    "temperature": 0.2,
+    "max_tokens": 1024,
+    "stream": false,
+    "reasoning_effort": "none"
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.choices[0].message.content: isDefined
+}
+
+docs {
+  The exact payload `brain/hf`'s complete() sends, minus response_format.
+
+  402 → out of credits (add pre-paid credits in HF billing).
+  404 → no inference provider serves this model on your account; pick another
+        for the slot via AETHER_CHAT_MODEL in `.env`.
+  400 mentioning `reasoning_effort` → this provider rejects the field. The app
+        retries without it automatically; drop the line here to confirm.
+}

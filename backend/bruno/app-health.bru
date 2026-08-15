@@ -1,0 +1,31 @@
+meta {
+  name: 5 App health
+  type: http
+  seq: 5
+}
+
+get {
+  url: {{proxy}}/health
+  body: none
+  auth: none
+}
+
+assert {
+  res.status: eq 200
+  res.body.alive: eq true
+}
+
+docs {
+  From here down the requests drive the *app*, not Hugging Face. They need the
+  proxy running — from the repo root:
+
+      ./run.sh proxy
+
+  It spawns the backend binary the same way the Flutter frontend does and relays JSON
+  lines over its pipes, so these exercise the real backend rather than a
+  parallel HTTP implementation of it.
+
+  Connection refused → the proxy is not running.
+  `alive: false` → it is, but the backend child died; its log is on the
+  proxy's stderr.
+}

@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The App Sandbox is deliberately absent.  Aether spawns a Python
+	     backend, drives other applications through the Accessibility API and
+	     captures the screen; all three are outside what the sandbox permits,
+	     and a sandboxed build fails at the first of them with no useful error. -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<!-- The Python interpreter we spawn is not signed with our team identifier. -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

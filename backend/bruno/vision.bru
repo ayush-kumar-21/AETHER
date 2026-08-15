@@ -1,0 +1,51 @@
+meta {
+  name: 4 Vision
+  type: http
+  seq: 4
+}
+
+post {
+  url: {{base}}/chat/completions
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "model": "{{vision_model}}",
+    "messages": [
+      {
+        "role": "user",
+        "content": [
+          { "type": "text", "text": "Reply with one JSON object and nothing else: {\"colour\": \"<the colour of the rectangle>\", \"shape\": \"<what shape it is>\"}" },
+          { "type": "image_url", "image_url": { "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAKAAAABQCAIAAAARP+ljAAAAsElEQVR42u3RAREAAAQEQVn0D6QNObA3n+A3WqcLFwAWYAEWYAEWYAEGLMACLMACLMACDFiABViA9QK4Ml8NMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwYMGDAgAEDBgwY8A5gARZgAQYswAIswAIswAIswIAFWIAFWIAFWIAB62ADwiv01AgKdoYAAAAASUVORK5CYII=" } }
+        ]
+      }
+    ],
+    "temperature": 0.2,
+    "max_tokens": 1024,
+    "stream": false,
+    "reasoning_effort": "none",
+    "response_format": { "type": "json_object" }
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.choices[0].message.content: isDefined
+}
+
+docs {
+  The vision loop's call: a text part plus an `image_url` part carrying a
+  `data:image/png;base64,` URI, exactly as `brain/hf`'s DecideNextAction builds it from
+  a screenshot. The image here is a 160x80 PNG — a red rectangle on white.
+
+  This is the one request whose *content* has to be read, not just its status.
+  A 200 saying "red" and "rectangle" means the slot genuinely decodes pixels. A
+  200 that hedges, describes nothing, or answers about text means the model is
+  reachable but cannot see — the failure mode that makes the agent claim `done`
+  on a screen it never read. Swap AETHER_VISION_MODEL and re-run.
+
+  413 → payload too large. Not reachable with this 312-byte image; if you see it
+  with a real screenshot, that is the downscaling path in the app, not the API.
+}

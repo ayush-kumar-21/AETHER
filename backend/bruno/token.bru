@@ -1,0 +1,24 @@
+meta {
+  name: 1 Token
+  type: http
+  seq: 1
+}
+
+get {
+  url: https://huggingface.co/api/whoami-v2
+  body: none
+  auth: inherit
+}
+
+assert {
+  res.status: eq 200
+}
+
+docs {
+  Cheapest check there is: no model, no credits, just the token.
+
+  401/403 → HF_TOKEN is wrong or expired; the app logs "Hugging Face rejected
+  the token" and every step returns no answer. A 200 with `auth.accessToken`
+  present but no *Inference Providers* permission still fails at request 2 —
+  check the token's scopes at huggingface.co/settings/tokens.
+}

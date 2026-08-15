@@ -1,0 +1,34 @@
+# Local mirror of the CI gates, so a red pipeline is the exception.
+#
+#     pre-commit install
+#
+# The Go hooks run against backend/. Unlike the Python tree this replaced, Go has
+# one canonical layout and no hand-aligned comment columns to preserve, so
+# formatting is enforced here rather than left to the author.
+repos:
+  - repo: https://github.com/dnephin/pre-commit-golang
+    rev: v0.5.1
+    hooks:
+      - id: go-fmt
+      - id: go-vet-mod
+      - id: go-build-mod
+
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        exclude: '\.(md|txt)$'
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+        # The compiled backend is a build output and must never be committed.
+        args: [--maxkb=2048]
+      - id: detect-private-key
+
+  # HF_TOKEN lives in .env.  It is gitignored, but this is the hook that
+  # catches the day someone runs `git add -f` or renames the file.
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks

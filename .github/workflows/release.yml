@@ -1,0 +1,175 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  # Lets you exercise the whole build without publishing anything.
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build the artifacts but do not create a GitHub Release"
+        type: boolean
+        default: true
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false # never abandon a half-published release
+
+permissions:
+  contents: read
+
+jobs:
+  # A tag that disagrees with config.Version ships a binary whose reported
+  # version is wrong.  Cheap to check, miserable to discover after the fact.
+  verify-version:
+    name: Verify tag matches project version
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/v')
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Compare tag against config.Version
+        working-directory: backend
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          project=$(sed -n 's/.*Version = "\(.*\)".*/\1/p' config/config.go | head -1)
+          echo "tag=$tag  config=$project"
+          if [ "$tag" != "$project" ]; then
+            echo "::error::Tag v$tag does not match config.Version $project"
+            exit 1
+          fi
+
+  # NOTE: this builds the **backend only**.  Aether's user interface is the
+  # Flutter app in frontend/, and nothing here bundles the two together yet.
+  # These artifacts are not a runnable application.
+  build:
+    name: Build backend (${{ matrix.name }})
+    needs: [verify-version]
+    # Runs through a *skipped* verify-version, which is what a workflow_dispatch
+    # without a tag produces.  `!cancelled()` rather than `always()`: cancelling
+    # the run must actually stop it.
+    if: ${{ !cancelled() && needs.verify-version.result != 'failure' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Native runners rather than cross-compilation: the macOS build links
+          # AppKit, ApplicationServices and ScreenCaptureKit through cgo, and
+          # only a real macOS runner has them.
+          - os: macos-latest
+            name: macos-arm64
+            binary: aether
+            archive: Aether-macos-arm64.zip
+          - os: ubuntu-latest
+            name: linux-x86_64
+            binary: aether
+            archive: Aether-linux-x86_64.tar.gz
+          - os: windows-latest
+            name: windows-x86_64
+            binary: aether.exe
+            archive: Aether-windows-x86_64.zip
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      # -trimpath so the binary carries no build-machine paths, and -s -w to
+      # drop the symbol table: this ships to users, and neither is anything
+      # they can use.
+      - name: Build the backend
+        run: |
+          mkdir -p dist/Aether
+          go build -trimpath -ldflags="-s -w" -o "dist/Aether/${{ matrix.binary }}" ./cmd/aether
+
+      - name: Smoke-test the binary
+        if: runner.os != 'Windows'
+        run: |
+          # A backend that cannot even announce itself is not worth shipping.
+          echo '{"cmd":"ping"}' | "./dist/Aether/${{ matrix.binary }}" 2>/dev/null | tee out.txt
+          grep -q '"event":"ready"' out.txt
+          grep -q '"event":"pong"' out.txt
+
+      # ditto rather than tar: it preserves extended attributes and symlinks,
+      # which matters once this binary is carried inside a signed .app.
+      - name: Archive the bundle (macOS)
+        if: runner.os == 'macOS'
+        run: ditto -c -k --sequesterRsrc --keepParent dist/Aether "${{ matrix.archive }}"
+
+      - name: Archive the bundle (Linux)
+        if: runner.os == 'Linux'
+        run: tar -czf "${{ matrix.archive }}" -C dist Aether
+
+      - name: Archive the bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        # No trailing /* — a wildcard archives the *contents*, so the zip would
+        # unpack into the cwd while the other two platforms unpack an Aether/.
+        run: Compress-Archive -Path dist/Aether -DestinationPath "${{ matrix.archive }}"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ matrix.name }}
+          path: backend/${{ matrix.archive }}
+          if-no-files-found: error
+          retention-days: 30
+
+  release:
+    name: Publish GitHub Release
+    needs: [build]
+    runs-on: ubuntu-latest
+    # Tag pushes only; a dry run stops after the artifacts are built.
+    if: startsWith(github.ref, 'refs/tags/v') && !inputs.dry_run
+    permissions:
+      contents: write # required to create the release
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Download every platform's artifact
+        uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate checksums
+        run: |
+          cd artifacts
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create the release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: artifacts/*
+          generate_release_notes: true
+          draft: true # a human confirms before the download goes public
+          body: |
+            ## Aether ${{ github.ref_name }}
+
+            Desktop builds for macOS (Apple Silicon), Linux (x86_64) and
+            Windows (x86_64). Verify your download against `SHA256SUMS.txt`.
+
+            **No runtime to install.** The backend is a single static Go binary
+            — no interpreter, no virtual environment, no model download.
+            Inference is remote, so set `HF_TOKEN` before first launch; see
+            `.env.example`. Without it, Aether can run deterministic automation
+            but cannot converse or read the screen.
+
+            **Desktop automation is macOS-only.** The Linux and Windows builds
+            run the protocol, the planner and the memory store, but cannot yet
+            drive the desktop.
+
+            **These builds are not code-signed or notarised.** macOS will
+            refuse the app until you clear the quarantine attribute:
+
+            ```
+            xattr -dr com.apple.quarantine /Applications/Aether.app
+            ```

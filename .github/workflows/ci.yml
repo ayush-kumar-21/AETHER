@@ -1,0 +1,206 @@
+name: CI
+
+on:
+  # Branch pushes are covered by the pull_request trigger.  Listing them here
+  # too ran the whole matrix twice on every push to an open PR — the two events
+  # land in different concurrency groups, so neither cancels the other.
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# A new push to the same branch makes the in-flight run obsolete.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  FORCE_COLOR: "1"
+
+jobs:
+  lint:
+    name: Lint (gofmt + vet)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      # Unlike the Python tree this replaced, Go has one canonical layout and
+      # no hand-aligned comment columns to preserve — so formatting is enforced
+      # rather than left to the author.
+      - name: gofmt
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::gofmt would reformat:"
+            echo "$unformatted"
+            gofmt -d .
+            exit 1
+          fi
+
+      - name: go vet
+        run: go vet ./...
+
+  build:
+    name: Build (${{ matrix.goos }})
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: backend
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # macOS is the only platform the automation actually drives, and the
+          # only one that compiles the cgo layer — so it has to be a real macOS
+          # runner rather than a cross-build.
+          - os: macos-latest
+            goos: darwin
+          - os: ubuntu-latest
+            goos: linux
+          - os: windows-latest
+            goos: windows
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      - name: Build every package
+        run: go build ./...
+
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: backend
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      # -race on one runner rather than all three: it roughly triples the run
+      # time, and the concurrency worth checking — the worker's task state and
+      # the confirmation handshake — is platform-independent.
+      - name: Run tests with the race detector
+        if: runner.os == 'Linux'
+        run: go test -race -coverprofile=coverage.out ./...
+
+      - name: Run tests
+        if: runner.os != 'Linux'
+        run: go test ./...
+
+      - name: Upload coverage
+        if: runner.os == 'Linux' && always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage
+          path: backend/coverage.out
+          if-no-files-found: ignore
+          retention-days: 14
+
+  frontend:
+    name: Frontend (Flutter)
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Install packages
+        run: flutter pub get
+
+      - name: analyze
+        run: flutter analyze
+
+      - name: Run tests
+        run: flutter test
+
+      # Catches the Swift half — the window shell, the vibrancy, the method
+      # channel — which `flutter test` never compiles.
+      - name: Build the macOS app
+        run: flutter build macos --debug
+
+  security:
+    name: Security scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # gitleaks scans commits, so it needs history rather than a shallow tree.
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+
+      # The upstream gitleaks-action is commercially licensed and requires a
+      # key for organisation accounts.  The gitleaks CLI itself is MIT, so pin
+      # and run that directly — same scanner, no licensing surprise later.
+      - name: Install gitleaks
+        env:
+          GITLEAKS_VERSION: 8.30.1
+        run: |
+          curl -sSfL \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            | tar -xz gitleaks
+          ./gitleaks version
+
+      # This project reads HF_TOKEN from a .env file.  That file is
+      # gitignored today; a scanner is what catches the day it is not.
+      - name: Scan git history for committed secrets
+        run: ./gitleaks git . --redact --no-banner --exit-code 1
+
+      - name: Audit dependencies for known vulnerabilities
+        working-directory: backend
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@latest
+          "$(go env GOPATH)/bin/govulncheck" ./...
+
+  # Single required check for branch protection: stays correct as jobs are
+  # added or renamed, and does not silently pass when a job is skipped.
+  ci-ok:
+    name: CI passed
+    runs-on: ubuntu-latest
+    needs: [lint, build, test, frontend, security]
+    if: always()
+    steps:
+      - name: Verify every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "results: $RESULTS"
+          for result in $RESULTS; do
+            [ "$result" = "success" ] || {
+              echo "::error::a required job reported '$result'"
+              exit 1
+            }
+          done

@@ -1,0 +1,46 @@
+meta {
+  name: 3 JSON envelope
+  type: http
+  seq: 3
+}
+
+post {
+  url: {{base}}/chat/completions
+  body: json
+  auth: inherit
+}
+
+body:json {
+  {
+    "model": "{{reasoning_model}}",
+    "messages": [
+      {
+        "role": "user",
+        "content": "The goal is 'empty the trash'. Reply with one JSON object and nothing else: {\"action\": \"<click|type|done>\", \"reasoning\": \"<one sentence>\"}"
+      }
+    ],
+    "temperature": 0.2,
+    "max_tokens": 1024,
+    "stream": false,
+    "reasoning_effort": "none",
+    "response_format": { "type": "json_object" }
+  }
+}
+
+assert {
+  res.status: eq 200
+  res.body.choices[0].message.content: isDefined
+  res.body.choices[0].finish_reason: eq stop
+}
+
+docs {
+  Every planner and vision call goes through this shape: a prompt that spells
+  out an envelope, plus `response_format: json_object` as a belt-and-braces
+  hint. What the app cannot use is a *reply* that is prose, truncated, or
+  wrapped in a fence — `parseObject` drops it and the step yields no answer.
+
+  Read `finish_reason` before the content. `length` means the model spent the
+  budget before closing the envelope — the failure the `reasoning_effort: none`
+  line exists to prevent. If it says `length` here with reasoning off, the slot
+  needs a different model, not a bigger max_tokens.
+}

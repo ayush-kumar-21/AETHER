@@ -1,0 +1,40 @@
+# The repo is two projects: brain/ (Go) and frontend/ (Flutter).
+# Flutter carries its own .gitignore; this covers the Go side and the root.
+
+# Go build output. `run.sh build` drops the backend binary here, and the
+# release workflow builds it into brain/dist/.
+brain/aether
+brain/aether.exe
+brain/dist/
+backend/aether
+backend/aether.exe
+build/
+dist/
+
+# graphify knowledge-graph output (generated, run `graphify update .` to rebuild)
+graphify-out/
+
+# Go test and coverage output
+*.test
+coverage.out
+coverage.xml
+junit-*.xml
+
+# Secrets — HF_TOKEN lives here, in .env
+.env
+.env.*
+!.env.example
+
+# Bundled fonts are not redistributable; see frontend/fonts/README.md
+frontend/fonts/*.otf
+frontend/fonts/*.ttf
+frontend/fonts/*.ttc
+
+# macOS
+.DS_Store
+
+# IDE
+.idea/workspace.xml
+.idea/shelf/
+.vscode/
+.claude/settings.json
