@@ -18,7 +18,7 @@ import os
 import numpy as np
 
 from .features import DIM, featurise
-from .labels import INDEX, INTENTS
+from .labels import GENERAL_CHAT, INTENTS
 
 # Buckets retained in the exported table. This repo's pre-commit hook
 # (check-added-large-files --maxkb=2048) caps any committed file at 2 MB;
@@ -40,7 +40,12 @@ def select(clf, top_k: int = TOP_K) -> np.ndarray:
     """Ascending indices of the top_k buckets by max absolute weight."""
     magnitude = np.abs(clf.coef_).max(axis=0)
     k = min(top_k, int((magnitude > 0).sum()))
-    chosen = np.argpartition(magnitude, -k)[-k:]
+    if k == 0:
+        return np.array([], dtype=np.int64)
+    # Stable sort: argpartition's introselect leaves tie order unspecified,
+    # which would make an exact-tie bucket's survival depend on the numpy
+    # build. Training must be deterministic, so break ties by index instead.
+    chosen = np.argsort(-magnitude, kind="stable")[:k]
     return np.sort(chosen)
 
 
@@ -73,9 +78,20 @@ def dump(clf, threshold: float, path: str = MODEL_PATH, top_k: int = TOP_K) -> d
 # memory. Kept deliberately literal — it is a spec, not a fast path.
 # --------------------------------------------------------------------------
 
-def predict_one(model: dict, text: str) -> tuple[str, float]:
+def build_table(model: dict) -> dict[int, list[float]]:
+    """The bucket-index -> weight-row lookup, built once per model.
+
+    predict_one rebuilds this on every call if not given one, which is fine
+    for a one-off but not for a validation-split loop or a threshold sweep —
+    build it once with this and pass it through.
+    """
+    return {idx: model["weights"][i] for i, idx in enumerate(model["indices"])}
+
+
+def predict_one(model: dict, text: str, table: dict[int, list[float]] | None = None) -> tuple[str, float]:
     labels = model["labels"]
-    table = {idx: model["weights"][i] for i, idx in enumerate(model["indices"])}
+    if table is None:
+        table = build_table(model)
 
     logits = list(model["bias"])
     idx, val = featurise(text)
@@ -94,16 +110,17 @@ def predict_one(model: dict, text: str) -> tuple[str, float]:
     return labels[best], probs[best]
 
 
-def classify(model: dict, text: str) -> str:
+def classify(model: dict, text: str, table: dict[int, list[float]] | None = None) -> str:
     """Exactly what Go does, abstention included."""
     if not text.strip():
-        return INTENTS[0]
-    label, confidence = predict_one(model, text)
+        return GENERAL_CHAT
+    label, confidence = predict_one(model, text, table)
     if confidence < model["threshold"]:
-        return INTENTS[0]
+        return GENERAL_CHAT
     return label
 
 
 def accuracy_of(model: dict, rows: list[tuple[str, str]]) -> float:
-    hits = sum(1 for text, intent in rows if classify(model, text) == intent)
+    table = build_table(model)
+    hits = sum(1 for text, intent in rows if classify(model, text, table) == intent)
     return hits / len(rows) if rows else 0.0

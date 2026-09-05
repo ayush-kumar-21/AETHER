@@ -45,6 +45,14 @@ def test_export_writes_a_readable_model(tmp_path):
     assert summary["kept"] == len(model["indices"])
 
 
+def test_select_of_an_all_zero_model_keeps_nothing():
+    class _Zero:
+        coef_ = np.zeros((len(INTENTS), 10))
+
+    kept = export.select(_Zero(), top_k=5)
+    assert len(kept) == 0
+
+
 def test_export_keeps_the_largest_weights():
     clf = _tiny_model()
     magnitude = np.abs(clf.coef_).max(axis=0)
