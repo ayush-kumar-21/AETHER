@@ -17,6 +17,7 @@ family producing near-misses labelled *against* the intent they resemble.
 import csv
 import os
 import random
+import re
 
 from .features import normalise
 from .labels import (
@@ -63,6 +64,16 @@ CAPABILITIES_T = [
     "how can you help", "how can you help me", "what do you know",
     "what do you support", "list your features", "show me what you can do",
     "what are you able to do", "tell me what you can do",
+    # {slot}-bearing variants so DEFAULT_FILLS actually multiplies this class
+    # out — a plain string list caps at one row per template regardless of
+    # fill count.
+    "{greet} what can you do", "{greet}, what can you do",
+    "what can you do {address}", "what can you do for me {address}",
+    "what are your capabilities {address}",
+    "what {capnoun} can you handle", "what {capnoun} can you help with",
+    "tell me what {capnoun} you support", "what {capnoun} do you support",
+    "how do you help with {capnoun}", "can you list your {capnoun}",
+    "give me a list of your {capnoun}", "what {capnoun} are you good at",
 ]
 
 IDENTITY_T = [
@@ -72,6 +83,14 @@ IDENTITY_T = [
     "your name please", "your name is", "tell me about yourself",
     "introduce yourself", "what should i call you", "what are you called",
     "do you have a name",
+    # {slot}-bearing variants, same reason as CAPABILITIES_T above.
+    "who are you {address}", "who r u {address}",
+    "{greet} who are you", "{greet}, who are you",
+    "whats your name {address}", "what's your name {address}",
+    "tell me your name {address}", "say your name {address}",
+    "introduce yourself {address}", "{greet} introduce yourself",
+    "what should i call you {address}", "do you have a name {address}",
+    "what is your {idnoun}", "tell me your {idnoun}",
 ]
 
 ACK_T = [
@@ -184,6 +203,9 @@ SLOTS = {
                  "python", "Portuguese"],
     "person": ["Priya", "Marcus", "my sister", "the team", "Dana",
                "my landlord"],
+    "capnoun": ["tasks", "things", "skills", "commands", "apps",
+                "automations", "tricks"],
+    "idnoun": ["name", "designation", "title"],
 }
 
 TEMPLATES = [
@@ -245,45 +267,60 @@ def _typo(text: str, rng: random.Random) -> str:
     return text[:i] + rng.choice(_ADJACENT[text[i]]) + text[i + 1 :]
 
 
-def _recase(text: str, rng: random.Random) -> str:
-    return rng.choice([str.upper, str.title, str.capitalize])(text)
-
-
 def _punctuate(text: str, rng: random.Random) -> str:
     stripped = text.rstrip(" .!?")
     return stripped + rng.choice(["!", "!!", ".", "?", "...", ""])
 
 
-def _pad(text: str, rng: random.Random) -> str:
-    """Stray whitespace. Normalisation should erase this entirely."""
-    return rng.choice(["  ", " ", "\t"]) + text + rng.choice(["  ", " ", "\n"])
-
-
-AUGMENTERS = [_repeat_letters, _typo, _recase, _punctuate, _pad]
+# _recase (upper/title/capitalize) and _pad (stray whitespace) were removed:
+# features.normalise lowercases and collapses whitespace before featurise
+# ever sees the text, so both augmenters always produced a normalise() key
+# identical to their input's — add()'s dedupe silently dropped every single
+# one of them (confirmed: 0 survived in the committed 8227-row set). They
+# could never change the feature vector either, so they were pure waste.
+AUGMENTERS = [_repeat_letters, _typo, _punctuate]
 AUGMENTS_PER_ROW = 2
+
+
+def _gold_key(text: str) -> str:
+    """Stricter than the in-batch dedupe key, for gold exclusion only.
+
+    normalise() alone lets a trivial twin of a gold row through — "byee" vs
+    "bye", "who are youuuu" vs "who are you", "what do you support?" vs
+    "what do you support" all normalise to different strings but are the
+    same example to a human, so a model scored on gold would partly be
+    scored on memorised near-duplicates rather than generalisation. This key
+    additionally drops trailing sentence punctuation and collapses runs of a
+    repeated letter, so those twins collide too. It must stay stricter than
+    (a superset of the collisions caught by) normalise(), never weaker.
+    """
+    key = normalise(text).rstrip(" .!?")
+    return re.sub(r"(.)\1+", r"\1", key)
 
 
 def build(seed: int = SEED) -> list[tuple[str, str]]:
     """Return (text, intent) pairs. Deterministic for a given seed.
 
-    Never emits a row that collides (under features.normalise) with a gold
-    row — the gold set is held out completely, so the exclusion lives here
-    rather than being left to callers to remember.
+    Never emits a row that collides with a gold row, including a trivial
+    punctuation/letter-repetition twin of one — the gold set is held out
+    completely, so the exclusion lives here rather than being left to
+    callers to remember.
     """
     from . import gold  # local import: avoids a generate<->gold import cycle risk
 
     rng = random.Random(seed)
-    held = {normalise(t) for t, _ in gold.ROWS}
+    held = {_gold_key(t) for t, _ in gold.ROWS}
     seen: set[str] = set()
     rows: list[tuple[str, str]] = []
 
     def add(text: str, intent: str) -> None:
-        # Use the same normalisation the model trains/evaluates on, not a
-        # weaker strip().lower() — otherwise near-duplicates that differ only
-        # in whitespace (which _pad introduces) survive dedupe here but
-        # collide with a gold row once both are normalised for real.
+        # In-batch dedupe uses normalise() — the same normalisation the
+        # model trains/evaluates on. Gold exclusion uses the stricter
+        # _gold_key() above; the two are deliberately different keys serving
+        # different purposes (dedupe wants exact-after-normalisation,
+        # holdout wants to also catch near-duplicates).
         key = normalise(text)
-        if not key or key in seen or key in held:
+        if not key or key in seen or _gold_key(text) in held:
             return
         seen.add(key)
         rows.append((text, intent))

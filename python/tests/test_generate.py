@@ -35,6 +35,17 @@ def test_general_chat_is_the_largest_class():
     assert counts[GENERAL_CHAT] == max(counts.values())
 
 
+def test_no_class_starves():
+    # A class can be far smaller than general_chat and still be trainable,
+    # but it must not be too thin to learn — this is the floor that would
+    # have caught capabilities/identity collapsing to ~30 rows each.
+    rows = generate.build()
+    counts = {i: 0 for i in INTENTS}
+    for _, intent in rows:
+        counts[intent] += 1
+    assert min(counts.values()) >= 150, counts
+
+
 def test_training_and_gold_sets_do_not_intersect():
     # Normalised, because "Hey!" and "hey" are the same example to the model.
     train = {normalise(t) for t, _ in generate.build()}
