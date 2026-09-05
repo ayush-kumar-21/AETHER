@@ -82,3 +82,100 @@ def top_features(clf: LogisticRegression, intent: str, n: int = 20) -> list[int]
     """
     row = clf.coef_[INDEX[intent]]
     return np.argsort(row)[-n:][::-1].tolist()
+
+
+def _main() -> int:
+    import json
+    import os
+    import tempfile
+
+    from . import baseline, evaluate, export, generate, gold
+    from .labels import GENERAL_CHAT
+
+    train_rows = generate.read_csv(os.path.join(generate.DATA_DIR, "train.csv"))
+    gold_rows = generate.read_csv(os.path.join(generate.DATA_DIR, "gold.csv"))
+
+    # Deterministic split: every 8th row is validation. A shuffled split would
+    # move the calibrated threshold between runs for no reason.
+    val_rows = train_rows[::8]
+    fit_rows = [r for i, r in enumerate(train_rows) if i % 8]
+    print(f"fit {len(fit_rows)}  val {len(val_rows)}  gold {len(gold_rows)}")
+
+    X, y = matrix(fit_rows)
+    clf = fit(X, y)
+
+    Xv, yv = matrix(val_rows)
+    print(f"raw argmax accuracy: train {accuracy(clf, X, y):.4f}  "
+          f"val {accuracy(clf, Xv, yv):.4f}")
+
+    # Export once with no abstention so calibration reads the shipping code
+    # path, then again with the chosen threshold. The scratch file goes to a
+    # temp dir, not data/ — a crash between write and delete would otherwise
+    # leave a stray untracked file in a committed directory.
+    with tempfile.TemporaryDirectory() as tmpdir:
+        tmp = os.path.join(tmpdir, "uncalibrated.json")
+        export.dump(clf, threshold=0.0, path=tmp)
+        with open(tmp, encoding="utf-8") as fh:
+            model = json.load(fh)
+
+    table = export.build_table(model)
+
+    base_val = evaluate.report_fn(baseline.classify, val_rows, "regex / val")
+    floor = base_val["per_class"][GENERAL_CHAT]["recall"]
+
+    threshold = evaluate.calibrate_fn(
+        lambda t: export.predict_one(model, t, table), val_rows, floor=floor)
+    print(f"\ncalibrated threshold {threshold:.2f} "
+          f"(regex general_chat recall on val: {floor:.4f})")
+
+    summary = export.dump(clf, threshold=threshold)
+    print(f"wrote {summary['path']}  {summary['kept']} buckets  "
+          f"{summary['bytes']} bytes ({summary['bytes'] / 1e6:.2f} MB)")
+
+    with open(summary["path"], encoding="utf-8") as fh:
+        shipped = json.load(fh)
+    shipped_table = export.build_table(shipped)
+
+    def model_classify(text: str) -> str:
+        return export.classify(shipped, text, shipped_table)
+
+    reports = [
+        base_val,
+        evaluate.report_fn(model_classify, val_rows, "model / val"),
+        evaluate.report_fn(baseline.classify, gold_rows, "regex / GOLD"),
+        evaluate.report_fn(model_classify, gold_rows, "model / GOLD"),
+    ]
+    for r in reports:
+        evaluate.print_report(r)
+
+    regex_gold, model_gold = reports[2], reports[3]
+
+    print("\n=== gates ===")
+    ok = True
+
+    failed = [(t, w) for t, w in gold.MUST_PASS if model_classify(t) != w]
+    if failed:
+        ok = False
+        print(f"FAIL  {len(failed)} of the classifier_test.go cases miss:")
+        for text, want in failed:
+            print(f"      {text!r} want {want} got {model_classify(text)}")
+    else:
+        print(f"pass  all {len(gold.MUST_PASS)} classifier_test.go cases")
+
+    if model_gold["macro_f1"] < regex_gold["macro_f1"]:
+        ok = False
+        print(f"FAIL  gold macro-F1 {model_gold['macro_f1']:.4f} < "
+              f"regex {regex_gold['macro_f1']:.4f}")
+    else:
+        print(f"pass  gold macro-F1 {model_gold['macro_f1']:.4f} >= "
+              f"regex {regex_gold['macro_f1']:.4f}")
+
+    if not ok:
+        print("\nmodel.json was written but does not pass the gates — "
+              "fix the data and retrain before committing it.")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main())

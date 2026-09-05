@@ -41,6 +41,10 @@ GREETING_T = [
     "howdy", "hiya", "greetings", "good morning", "good evening",
     "hey {address}", "hi {address}", "hello {address}", "yo {address}",
     "hey there", "hello there", "hi there",
+    # The bare forms "hiya"/"howdy" are gold rows, so build() drops them and
+    # every trivial twin: without a slot-bearing sibling the model would
+    # never see these tokens at all and would fall through to general_chat.
+    "hiya {address}", "howdy {address}", "greetings {address}",
 ]
 
 WELLBEING_T = [
@@ -91,6 +95,11 @@ IDENTITY_T = [
     "introduce yourself {address}", "{greet} introduce yourself",
     "what should i call you {address}", "do you have a name {address}",
     "what is your {idnoun}", "tell me your {idnoun}",
+    # "tell me about yourself" is a gold row, so the bare form is held out
+    # while GENERAL_T's "tell me about {person}"/"{topic}" keep teaching the
+    # prefix as general_chat. Slot-bearing siblings put it back.
+    "tell me about yourself {address}", "{greet} tell me about yourself",
+    "tell me about yourself, {address}", "so tell me about yourself",
 ]
 
 ACK_T = [
@@ -102,6 +111,11 @@ ACK_T = [
     "thank you so much", "thanks again", "thanks {address}",
     "cheers {address}", "thanks for that", "thanks for the help",
     "ok cool", "ok nice", "great thanks", "perfect thanks",
+    # Stacked acknowledgements ("ok cool", "great thanks"). The bare pairs
+    # above are gold rows and get held out, which left FAREWELL_T's
+    # "{ackprefix} bye"/"{ackprefix} ttyl" as the only stacked-prefix family
+    # in the set — so an unseen "ok cool" landed on farewell.
+    "{ackprefix} {ackprefix}", "{ackprefix}, {ackprefix}",
 ]
 
 FAREWELL_T = [
@@ -110,6 +124,11 @@ FAREWELL_T = [
     "{ackprefix} bye", "{ackprefix} goodbye", "{ackprefix} see you",
     "{ackprefix} take care", "bye {tail}", "goodbye {tail}",
     "see you {tail}", "take care {tail}", "{ackprefix} bye {tail}",
+    # Same holdout problem as "hiya" above: "ttyl", "cya" and "later" are
+    # gold rows, so the bare templates are excluded and the abbreviations
+    # would be unseen tokens at evaluation time.
+    "{ackprefix} ttyl", "ttyl {tail}", "{ackprefix} cya", "cya {tail}",
+    "{ackprefix} later", "{ackprefix} farewell",
 ]
 
 # --------------------------------------------------------------------------
