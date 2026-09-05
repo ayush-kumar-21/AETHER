@@ -1,0 +1,69 @@
+text,intent
+hey how you doing,wellbeing
+hey,greeting
+ok bye,farewell
+ok got it,acknowledgement
+hi how are you,wellbeing
+hello how's it going,wellbeing
+yo,greeting
+hiya,greeting
+alright bye then,farewell
+thanks bye,farewell
+ok cool,acknowledgement
+alright got it thanks,acknowledgement
+"thanks, now open Safari",general_chat
+"cool, launch chrome",general_chat
+ok now open the downloads folder,general_chat
+"great, send that to Priya",general_chat
+perfect now close the window,general_chat
+"nice, open spotify and play something",general_chat
+"appreciate it, now empty the trash",general_chat
+"got it, take a screenshot",general_chat
+take care of the folder first,general_chat
+how do you say goodbye in French,general_chat
+see you later is a strange thing to write in an email,general_chat
+bye bye is what my daughter says,general_chat
+take care of the invoices before friday,general_chat
+bye,farewell
+see ya,farewell
+ok bye then,farewell
+take care,farewell
+goodbye,farewell
+ttyl,farewell
+cya,farewell
+see you later,farewell
+"alright, take care!",farewell
+help me with this error message,general_chat
+help me write a cover letter,general_chat
+can you help me fix this python traceback,general_chat
+help me understand what this stack trace means,general_chat
+what can you do,capabilities
+how can you help,capabilities
+what are your capabilities,capabilities
+what kind of things can you do,capabilities
+what do you support,capabilities
+what is the capital of Australia?,general_chat
+summarise this document,general_chat
+,general_chat
+open safari,general_chat
+my downloads folder is a mess,general_chat
+what's the weather in Berlin,general_chat
+text Priya saying I'm running late,general_chat
+remind me to call the dentist,general_chat
+write a python function that reverses a list,general_chat
+what time is my flight,general_chat
+who are you,identity
+what's your name,identity
+tell me about yourself,identity
+introduce yourself,identity
+who r u,identity
+what is the name of this file,general_chat
+who is the prime minister of Japan,general_chat
+what's your favourite colour of paint for a kitchen,general_chat
+tell me about the french revolution,general_chat
+how are the sales numbers looking,general_chat
+how is the build going,general_chat
+are you able to open safari,general_chat
+say hello to Priya for me,general_chat
+hello world program in rust,general_chat
+hey can you open the calendar,general_chat
