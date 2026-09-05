@@ -38,3 +38,11 @@ frontend/fonts/*.ttc
 .idea/shelf/
 .vscode/
 .claude/settings.json
+
+# Python training tree (python/). The trained artefacts — model.json and the
+# parity fixture — are committed under backend/classifier/ on purpose; these
+# are just the build droppings.
+python/**/__pycache__/
+python/.pytest_cache/
+python/*.egg-info/
+python/.venv/
