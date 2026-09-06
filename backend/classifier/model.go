@@ -44,17 +44,38 @@ type prediction struct {
 	confidence float64
 }
 
-// loaded parses the embedded model on first use. A panic here is correct: the
-// file is embedded at build time, so a parse failure is a broken binary
-// rather than a runtime condition anything could recover from.
+// validate panics on any shape the rest of this file cannot safely handle.
+// A panic here is correct: the file is embedded at build time, so a bad
+// shape is a broken binary rather than a runtime condition anything could
+// recover from. In particular, a short Bias silently produces
+// Intent(len(Bias)), whose String() falls through to "general_chat" even
+// though it is != GeneralChat — automation routing would die with no
+// visible error. Version guards the same class of silent-corruption risk
+// for the export format itself.
+func validate(m *model) {
+	if len(m.Indices) != len(m.Weights) {
+		panic("classifier: model.json has mismatched indices and weights")
+	}
+	if len(m.Bias) != len(names) {
+		panic("classifier: model.json has wrong number of bias entries")
+	}
+	for _, row := range m.Weights {
+		if len(row) != len(m.Bias) {
+			panic("classifier: model.json weight row has wrong width")
+		}
+	}
+	if m.Version != 1 {
+		panic("classifier: model.json has unsupported version")
+	}
+}
+
+// loaded parses the embedded model on first use.
 var loaded = sync.OnceValue(func() *model {
 	var m model
 	if err := json.Unmarshal(modelJSON, &m); err != nil {
 		panic("classifier: embedded model.json is unparseable: " + err.Error())
 	}
-	if len(m.Indices) != len(m.Weights) {
-		panic("classifier: model.json has mismatched indices and weights")
-	}
+	validate(&m)
 	m.table = make(map[uint32][]float64, len(m.Indices))
 	for i, idx := range m.Indices {
 		m.table[idx] = m.Weights[i]

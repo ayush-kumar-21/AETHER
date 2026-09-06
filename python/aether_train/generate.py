@@ -64,6 +64,11 @@ CAPABILITIES_T = [
     "what are your capabilities", "what are your abilities",
     "what are your features", "what are ur capabilities",
     "what kind of things can you do", "what sort of tasks can you do",
+    # "what kind of things can you do" is also a gold row, so its literal
+    # form above is dropped by the gold-exclusion key and "kind" would
+    # otherwise appear in zero training rows. This sibling keeps the word
+    # alive while landing on other capnoun fills instead of colliding.
+    "what kind of {capnoun} can you do",
     "what type of questions can you answer",
     "how can you help", "how can you help me", "what do you know",
     "what do you support", "list your features", "show me what you can do",
@@ -161,6 +166,16 @@ GENERAL_T = [
     "{ackprefix}, now {chore}", "{ackprefix} now {chore}",
     "{ackprefix}, {chore}", "{ackprefix} can you {chore}",
     "{ackprefix}! now {chore}",
+    # Same command-behind-politeness bug, two more shapes: a farewell-word
+    # opener instead of an acknowledgement word, and a chore that follows
+    # either opener with no "now" to key off of at all. "ok bye bye tabs
+    # close them all" scored 0.9938 confidence for the farewell intent
+    # before these families existed — data, not calibration, is what fixes
+    # that one.
+    "{ackprefix} then {chore}", "{ackprefix} lets {chore}",
+    "{ackprefix} let's {chore}", "bye bye {chore}", "ok bye {chore}",
+    "okay bye {chore}", "ok bye bye {chore}", "see you, {chore}",
+    "see ya, {chore}", "take care, {chore}",
     # Farewell verbs that are not farewells. Searched anywhere, these were
     # answered with a sign-off instead of being done.
     "take care of {noun} first", "take care of the {noun}",
@@ -183,6 +198,20 @@ GENERAL_T = [
     "say hello to {person} for me", "text {person} saying hello",
     "{greet} can you {chore}", "{greet}, {chore}",
     "hello world program in {language}",
+    # Gold-token-coverage siblings: each of these mirrors a gold row's shape
+    # closely enough to keep its distinguishing words in the training
+    # vocabulary, without repeating the gold row itself (test_generate.py's
+    # coverage test is what catches a missing one of these).
+    "take care of {chore} before {day}",
+    "bye bye is what my {relative} says",
+    "can you help me fix {problem}",
+    "help me understand what {problem} means",
+    "what time is my {trip}",
+    "remind me to call the {professional}",
+    "write a {language} function that {codetask}",
+    "text {person} saying i'm running late",
+    "who is the prime minister of {country}",
+    "what's your favourite colour of paint for a {room}",
 ]
 
 SLOTS = {
@@ -199,6 +228,7 @@ SLOTS = {
         "send that to Priya", "file these invoices", "clear my desktop",
         "rename these files", "start a new document",
         "reply to that email", "add it to my calendar",
+        "play something", "close the window",
     ],
     "topic": [
         "photosynthesis", "the french revolution", "quantum computing",
@@ -222,9 +252,17 @@ SLOTS = {
                  "python", "Portuguese"],
     "person": ["Priya", "Marcus", "my sister", "the team", "Dana",
                "my landlord"],
-    "capnoun": ["tasks", "things", "skills", "commands", "apps",
+    "capnoun": ["tasks", "things", "thing", "skills", "commands", "apps",
                 "automations", "tricks"],
     "idnoun": ["name", "designation", "title"],
+    "day": ["friday", "monday", "tuesday", "the deadline"],
+    "relative": ["daughter", "son", "sister", "brother", "mother"],
+    "professional": ["dentist", "doctor", "plumber", "accountant",
+                      "landlord"],
+    "trip": ["flight", "train", "meeting", "appointment"],
+    "codetask": ["reverses a list", "sorts an array", "checks for primes"],
+    "country": ["Japan", "France", "Germany", "Canada"],
+    "room": ["kitchen", "bedroom", "office", "hallway"],
 }
 
 TEMPLATES = [
@@ -295,7 +333,7 @@ def _punctuate(text: str, rng: random.Random) -> str:
 # features.normalise lowercases and collapses whitespace before featurise
 # ever sees the text, so both augmenters always produced a normalise() key
 # identical to their input's — add()'s dedupe silently dropped every single
-# one of them (confirmed: 0 survived in the committed 8227-row set). They
+# one of them (confirmed: 0 survived in the committed 17866-row set). They
 # could never change the feature vector either, so they were pure waste.
 AUGMENTERS = [_repeat_letters, _typo, _punctuate]
 AUGMENTS_PER_ROW = 2

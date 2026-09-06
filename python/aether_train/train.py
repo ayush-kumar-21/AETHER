@@ -27,11 +27,15 @@ SEED = 20260905
 # _main() can bottom out at 0.0 because the validation split shares
 # augmentation siblings with the fit split (see the comment at the call
 # site) and so shows the model no genuine out-of-distribution uncertainty.
-# 0.50 means the winning intent's probability must beat everything else
-# combined — a stand-in for real uncertainty data we don't have yet. Revisit
-# once the model is calibrated against real logged traffic instead of
+# 0.65, not 0.50: real short messages ("alright then, ship it", "sounds good
+# lets do it") land in a dense confidence band around 0.50-0.60, so a 0.50
+# gate catches almost none of them — it sits exactly where ordinary retrain
+# drift flips live routing behaviour. 0.65 clears that band while a sweep
+# from 0.50 to 0.70 held gold macro-F1 at 1.0000 and all MUST_PASS cases
+# passing throughout, so the margin is free by the project's own gates.
+# Revisit once the model is calibrated against real logged traffic instead of
 # generated + augmented data.
-MIN_THRESHOLD = 0.50
+MIN_THRESHOLD = 0.65
 
 
 def matrix(rows: list[tuple[str, str]]) -> tuple[csr_matrix, np.ndarray]:

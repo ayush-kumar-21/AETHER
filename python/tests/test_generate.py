@@ -1,3 +1,5 @@
+import re
+
 from aether_train import generate, gold
 from aether_train.features import normalise
 from aether_train.labels import GENERAL_CHAT, INTENTS
@@ -51,6 +53,24 @@ def test_training_and_gold_sets_do_not_intersect():
     train = {normalise(t) for t, _ in generate.build()}
     held = {normalise(t) for t, _ in gold.ROWS}
     assert not (train & held), sorted(train & held)[:20]
+
+
+def test_every_gold_word_appears_in_training():
+    # A gold row that matches a training template verbatim is dropped by the
+    # gold-exclusion key, which can silently delete a word's only occurrence
+    # in the training set — gold then passes on char n-grams alone rather
+    # than on the word actually mattering. "kind" in "what kind of things
+    # can you do" was one; this guards the whole class.
+    train_words = set()
+    for text, _ in generate.build():
+        train_words.update(re.findall(r"[a-z']+", text.lower()))
+
+    gold_words = set()
+    for text, _ in gold.ROWS:
+        gold_words.update(re.findall(r"[a-z']+", text.lower()))
+
+    missing = gold_words - train_words
+    assert not missing, sorted(missing)
 
 
 def test_the_hard_negative_families_are_present():

@@ -223,10 +223,18 @@ and validation sets and prints both side by side. If the model does not beat
 the regexes, it does not ship. Shipping a trained model that is merely
 *different* from what it replaces is the outcome worth guarding against.
 
-**Threshold calibration.** The abstain threshold is chosen on the validation
-set as the smallest value at which `GeneralChat` recall is at least the regex
-baseline's. It is written into `model.json` rather than hardcoded in Go, so
-retraining can move it and the Go side does not need editing.
+**Threshold calibration.** The abstain threshold sweeps the validation set for
+the smallest value at which `GeneralChat` recall is at least the regex
+baseline's — but the validation split is sliced from the same augmented rows
+the model fits on, so most of it has a near-duplicate sibling in the fit set
+and the sweep routinely bottoms out at 0.0, showing no genuine
+out-of-distribution uncertainty. `train.py` floors the result at a hardcoded
+`MIN_THRESHOLD` (0.65) as a stand-in for that missing signal, chosen because
+real short messages cluster at 0.50–0.60 confidence and a lower floor would
+sit inside that band rather than above it. The floored value is written into
+`model.json` rather than hardcoded in Go, so retraining can still move it up
+and the Go side does not need editing; moving it down requires touching
+`MIN_THRESHOLD` deliberately.
 
 ## Build and CI
 

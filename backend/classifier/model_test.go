@@ -28,6 +28,25 @@ func TestTheModelLoads(t *testing.T) {
 	}
 }
 
+func TestLoadedPanicsOnShortBias(t *testing.T) {
+	// len(Bias) != len(Labels) must panic rather than silently produce
+	// Intent(len(Bias)), whose String() falls through to "general_chat" —
+	// which would kill automation routing with no visible error.
+	defer func() {
+		if recover() == nil {
+			t.Fatal("expected a panic on a truncated Bias slice")
+		}
+	}()
+	m := &model{
+		Version: 1,
+		Labels:  []string{"a", "b", "c", "d", "e", "f", "g"},
+		Bias:    []float64{0, 0, 0},
+		Indices: []uint32{},
+		Weights: [][]float64{},
+	}
+	validate(m)
+}
+
 func TestClassifyIsDeterministic(t *testing.T) {
 	// Feature accumulation sums floats, and float addition is not
 	// associative — summing in Go's randomised map order would make this
