@@ -62,6 +62,21 @@ inference, network I/O and OS automation happen on background daemon threads
 and report back through `WorkerSignals`, which the bridge forwards to the
 frontend as JSON lines.
 
+### The classifier is trained, not written
+
+Path 1's intent — greeting, thanks, farewell, "who are you" and three more —
+comes from a small logistic-regression model rather than a list of regular
+expressions. It is trained by [`python/`](python/README.md), exported as a
+pruned weight table, and embedded in the binary: the forward pass is forty
+lines of Go stdlib, so nothing is downloaded, nothing is compiled, and Aether
+still runs with no Python installed.
+
+The model abstains. Below a calibrated confidence it answers `general_chat`,
+because a wrong specific intent is not a cosmetic error — it suppresses
+automation routing, and the user's task is never done. The regexes were safe
+against that by falling through when nothing matched; the model is given the
+same fallthrough deliberately.
+
 ### Kill switch
 
 Automation can always be stopped with a global hotkey, even while Aether is

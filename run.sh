@@ -8,6 +8,7 @@
 #   ./run.sh proxy        run the HTTP proxy on localhost:8765
 #   ./run.sh proxy 9000   run the proxy on port 9000
 #   ./run.sh all          run both the proxy and Flutter frontend
+#   ./run.sh train        regenerate data, retrain the classifier, refresh parity.json
 #
 # To use with Bruno for API testing:
 #   1. Start the proxy: ./run.sh proxy
@@ -61,8 +62,15 @@ case "$mode" in
     cd "$root/frontend"
     exec flutter run -d macos "${@:2}"
     ;;
+  train)
+    cd "$root/python"
+    python3 -m pip install -q -e '.[dev]' \
+      && python3 -m aether_train.generate \
+      && python3 -m aether_train.train \
+      && python3 -m aether_train.parity
+    ;;
   *)
-    echo "usage: $0 [flutter|build|proxy [port]|all [port]] [flutter-args...]" >&2
+    echo "usage: $0 [flutter|build|proxy [port]|all [port]|train] [flutter-args...]" >&2
     exit 1
     ;;
 esac

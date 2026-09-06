@@ -1,6 +1,6 @@
 # Aether subagents
 
-Ten agents, split by **file ownership** rather than by job title. That is the
+Eleven agents, split by **file ownership** rather than by job title. That is the
 only split that makes parallelism safe: two agents editing the same file race
 and one silently loses its work. Job titles overlap; directories do not.
 
@@ -12,7 +12,8 @@ Every path in the repo has exactly one writer.
 |---|---|---|---|
 | `aether-protocol` | `backend/protocol/`, `backend/cmd/` (both `aether/` and `proxy/`), `frontend/lib/backend.dart` | opus | ~1.5k |
 | `aether-brain` | `backend/worker/`, `backend/planner/` | opus | ~3.3k |
-| `aether-language` | `backend/classifier/`, `msgintent/`, `safety/`, `claims/`, `relevance/`, `similar/` | opus | ~1.7k |
+| `aether-language` | `backend/msgintent/`, `safety/`, `claims/`, `relevance/`, `similar/` | opus | ~1.7k |
+| `aether-train` | `python/`, `backend/classifier/` | sonnet | ~1.4k |
 | `aether-models` | `backend/hf/`, `rag/`, `config/`, `bruno/` | sonnet | ~3.1k |
 | `aether-os` | `backend/sys/`, `dispatch/`, `syscmd/`, `skills/`, `shortcuts/` | opus | ~4.8k |
 | `aether-memory` | `backend/memory/`, `facts/` | sonnet | ~1.4k |
@@ -21,7 +22,15 @@ Every path in the repo has exactly one writer.
 | `aether-security` | **nothing — read-only** | opus | — |
 | `aether-docs` | `*.md`, `docs/` | sonnet | — |
 
-Four boundaries are drawn deliberately against intuition:
+Five boundaries are drawn deliberately against intuition:
+
+- **`backend/classifier/` belongs to `aether-train`, not `aether-language`.**
+  It used to be a hand-written regex grammar and fit the rest of the zone; it
+  is now a trained logistic-regression model plus a featuriser that has a
+  Python twin in `python/aether_train/features.py`. The two implementations
+  are one spec and must change together, which is a training-and-parity
+  discipline, not a pattern-matching one — a different job than the other five
+  packages in `aether-language`.
 
 - **`frontend/lib/backend.dart` belongs to `aether-protocol`, not `aether-frontend`.**
   It is the Dart half of the wire contract. AGENTS.md requires both sides of a
@@ -59,7 +68,7 @@ The split is by **cost of being wrong**, not by difficulty:
 | Model | Agents | Why |
 |---|---|---|
 | opus | `security`, `protocol`, `os`, `brain`, `language` | Every failure here is silent. A missed vulnerability, a half-updated wire contract, a bad `CGEvent` path, a routing regression, a loosened safety gate — none of them fail loudly, so none of them prompt a second look. |
-| sonnet | `models`, `memory`, `frontend`, `release`, `docs` | Bounded surfaces with fast, loud feedback — `flutter test`, a red CI run, a visibly wrong reply. A mistake announces itself. |
+| sonnet | `models`, `memory`, `frontend`, `release`, `docs`, `train` | Bounded surfaces with fast, loud feedback — `flutter test`, a red CI run, a visibly wrong reply, `aether_train.check` failing. A mistake announces itself. |
 
 `aether-security` is Opus despite writing nothing at all. It is the one agent
 whose *omissions* are the failure mode, and an omission leaves no diff to
@@ -77,7 +86,8 @@ check the other side in the same pass, or hand it off explicitly.
 | Seam | Lives with | Guards / is consumed by |
 |---|---|---|
 | `shellSafe` allowlist | `aether-brain` (`planner/planner.go`) | `aether-os` (`dispatch/shell*.go` execution) |
-| `classifier.Intent` values | `aether-language` | `aether-models` — `config/prompts.go` has one prompt per intent; an unmapped intent silently falls back to `PromptGeneralChat` |
+| `classifier.Intent` values | `aether-train` | `aether-models` — `config/prompts.go` has one prompt per intent; an unmapped intent silently falls back to `PromptGeneralChat` |
+| `features.py` / `features.go` | `aether-train` | itself, both halves — one spec implemented twice; a one-bucket disagreement silently mispredicts rather than crashing |
 | `claims.Detect` triggering | `aether-language` | `aether-brain` — `conversation.go`'s retrieval gate reads it |
 | `relevance` scoring | `aether-language` | `aether-os` — `shortcuts/` and `syscmd/` both rank through it |
 | Skill card prefill verbs | `aether-frontend` (`skills.dart`) | `aether-language` (`msgintent.go`), `aether-brain` (`planner.go` regexes) |
@@ -92,6 +102,8 @@ Safe in parallel — disjoint files:
 
 - `aether-brain` + `aether-language` + `aether-frontend` + `aether-os` (the
   common feature fan-out)
+- `aether-train` + every other agent, **except** while `features.go` or
+  `features.py` is changing — see below
 - `aether-memory` + anything
 - `aether-security` + anything (it never writes)
 
@@ -100,7 +112,11 @@ Safe in parallel — disjoint files:
 - `aether-protocol` with `aether-brain` or `aether-frontend` — a protocol change
   reaches into both. Run protocol **first**, alone, then fan out against the
   settled contract.
-- `aether-language` with `aether-models` when a `classifier.Intent` is added or
+- `aether-train` alone whenever the featuriser changes — `features.go` and
+  `features.py` are one spec in two languages, and `parity.json` has to be
+  regenerated against the settled pair before anyone else touches
+  `backend/classifier/`.
+- `aether-train` with `aether-models` when a `classifier.Intent` is added or
   renamed — the intent and its prompt must land together.
 - `aether-docs` with anything — docs written against in-flight code document a
   version that never shipped. Run it **last**.
@@ -110,7 +126,7 @@ The usual order for a feature spanning the whole stack:
 ```
 aether-protocol  (alone, if the wire changes)
         ↓
-aether-brain ‖ aether-language ‖ aether-os ‖ aether-frontend   (parallel)
+aether-brain ‖ aether-language ‖ aether-train ‖ aether-os ‖ aether-frontend   (parallel)
         ↓
 aether-security  →  aether-release  →  aether-docs
 ```

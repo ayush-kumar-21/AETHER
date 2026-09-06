@@ -5,6 +5,10 @@ This repository contains two coupled applications:
 - `backend/`: Go 1.26+ backend for planning, automation, memory, protocol, and platform integration.
 - `frontend/`: Flutter macOS desktop UI that launches the backend as a child process and speaks JSON-lines over stdin/stdout.
 
+`python/` is a third tree, but not a third coupled application: it trains
+`backend/classifier/model.json` offline and ships nothing. Aether runs with no
+Python installed. See `python/README.md`.
+
 Work from the repo root unless a task is clearly scoped to one side.
 
 ## Working rules

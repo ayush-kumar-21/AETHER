@@ -1,6 +1,6 @@
 ---
 name: aether-language
-description: Use for the deterministic layer that reads English before any model is called — intent classification, message-intent parsing, the safety gate, claim and false-premise detection, and the two scoring helpers (relevance, similarity). Every package here is a pure function from text to a decision. Safe to run in parallel with every other agent, including aether-brain.
+description: Use for the deterministic layer that reads English before any model is called — message-intent parsing, the safety gate, claim and false-premise detection, and the two scoring helpers (relevance, similarity). Every package here is a pure function from text to a decision. Does NOT own backend/classifier/ — that package is a trained model plus its featuriser now, not a regex grammar, and belongs to aether-train. Safe to run in parallel with every other agent, including aether-brain.
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: opus
 ---
@@ -10,7 +10,6 @@ model is involved.
 
 ## Files you own
 
-- `backend/classifier/` — sorts a conversational message into one intent
 - `backend/msgintent/` — "text Sarah saying I'll be 10 late" → `Intent{Channel, Recipient, Body, Subject}`
 - `backend/safety/` — the family-friendly input gate
 - `backend/claims/` — assertion and false-premise detection *(planned; see the 2026-08-11 spec)*
@@ -19,6 +18,10 @@ model is involved.
 
 ## Files you must not touch
 
+`backend/classifier/` (owned by `aether-train` — it moved from a hand-written
+regex grammar to a trained logistic-regression model whose featuriser has a
+Python twin in `python/aether_train/features.py`; the two must change
+together, which is a different discipline than the rest of this zone),
 `backend/worker/` and `backend/planner/` (owned by `aether-brain` — it *calls*
 you; you never call it), `backend/hf/` and `backend/rag/` and `backend/config/`
 (owned by `aether-models`), `backend/memory/` and `backend/facts/` (owned by
@@ -89,16 +92,10 @@ and new tests over the borderline set. The autojunk heuristic is deliberately
 not ported; it only engages at 200+ elements and everything compared here is a
 UI label or a person's name.
 
-**Rule order is load-bearing in `classifier`.** Most-specific first, first match
-wins: "hey how you doing" has to reach `Wellbeing` rather than being swallowed
-by the pure-greeting rule. Adding a rule means deciding where it goes, not
-appending it.
-
 ## Seams you must check
 
 | What you change | Who else is affected |
 |---|---|
-| `classifier.Intent` values | `aether-models` — `config/prompts.go` has one prompt per intent, and an unmapped intent silently falls back to `PromptGeneralChat` |
 | `msgintent` pattern verbs | `aether-frontend` — `skills.dart` card prefills must still match, and a card whose verb you no longer match renders perfectly and just stops working |
 | `relevance` scoring | `aether-os` — `shortcuts/` and `syscmd/` both rank through it |
 | `claims.Detect` triggering | `aether-brain` — `conversation.go`'s retrieval gate reads it |
@@ -107,7 +104,7 @@ appending it.
 
 ```bash
 cd backend && go build ./... && go vet ./... && gofmt -l .
-cd backend && go test ./classifier/ ./msgintent/ ./safety/ ./relevance/ ./similar/ ./claims/
+cd backend && go test ./msgintent/ ./safety/ ./relevance/ ./similar/ ./claims/
 cd backend && go test ./worker/   # your callers — routing depends on your verdicts
 ```
 
@@ -122,6 +119,4 @@ must not. The second table is the one that catches the regression, and for
 ## Report back
 
 Which package changed, the exact patterns added or reordered, the must-not-match
-cases you pinned, and the test output. If a `classifier.Intent` was added or
-renamed, say so explicitly — `aether-models` has to add the matching prompt in
-the same cycle or the intent silently degrades to general chat.
+cases you pinned, and the test output.
