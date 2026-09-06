@@ -1,7 +1,16 @@
 # A trained intent classifier: Python trains, Go serves
 
 **Date:** 2026-09-05
-**Status:** designed
+**Status:** implemented — 2026-09-06, `f2fd5ab`–`46429e4`
+
+Landed close to the design below, with three knowing deviations. The exported
+weight table was pruned to 20,000 buckets at five decimal places rather than
+the 40,000 at six this document first proposed, because the repository's
+`check-added-large-files` hook caps a commit at 2 MB. The abstention threshold
+is a hardcoded floor rather than the purely calibrated value described under
+*Training it well* — the reason is written out in that section. And the
+evaluation module is `evaluate.py`, not `eval.py`, because `eval` shadows a
+builtin.
 
 Python enters the repo as a training language and nothing else. Go stays the
 whole backend. The seven conversational intents are unchanged, every call site
