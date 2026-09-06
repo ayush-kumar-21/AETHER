@@ -23,6 +23,16 @@ C = 4.0
 MAX_ITER = 1000
 SEED = 20260905
 
+# Floor for the calibrated abstention threshold. The calibration sweep in
+# _main() can bottom out at 0.0 because the validation split shares
+# augmentation siblings with the fit split (see the comment at the call
+# site) and so shows the model no genuine out-of-distribution uncertainty.
+# 0.50 means the winning intent's probability must beat everything else
+# combined — a stand-in for real uncertainty data we don't have yet. Revisit
+# once the model is calibrated against real logged traffic instead of
+# generated + augmented data.
+MIN_THRESHOLD = 0.50
+
 
 def matrix(rows: list[tuple[str, str]]) -> tuple[csr_matrix, np.ndarray]:
     """(text, intent) pairs to a CSR matrix and a label vector."""
@@ -123,8 +133,26 @@ def _main() -> int:
     base_val = evaluate.report_fn(baseline.classify, val_rows, "regex / val")
     floor = base_val["per_class"][GENERAL_CHAT]["recall"]
 
-    threshold = evaluate.calibrate_fn(
+    calibrated = evaluate.calibrate_fn(
         lambda t: export.predict_one(model, t, table), val_rows, floor=floor)
+    # val_rows is sliced from train_rows *after* augmentation, so most rows
+    # have a near-duplicate augmented sibling (_repeat_letters/_typo) sitting
+    # in fit_rows. That makes val_rows a memorisation check, not an
+    # out-of-distribution one — it can never show the model an input it's
+    # genuinely unsure about, so calibrate_fn's sweep against it can bottom
+    # out at 0.0 (regex general_chat recall on val is 1.0, and so is the
+    # model's, at threshold 0). A threshold of 0.0 makes the abstention gate
+    # inert: the model always takes the argmax and never falls back to
+    # general_chat, defeating the reason the gate exists (see module intro /
+    # task brief: inventing a specific intent for a desktop chore is far more
+    # costly than a missed one, because worthAskingAboutAutomation only routes
+    # on non-general_chat intents). MIN_THRESHOLD is a floor to compensate:
+    # 0.50 means the winning intent's probability must beat everything else
+    # combined, not just edge out the runner-up. It's a proxy for the
+    # uncertainty this val split structurally cannot show us. Revisit this
+    # floor (and ideally the split itself) once training on real logged
+    # traffic gives us genuine out-of-distribution validation data.
+    threshold = max(MIN_THRESHOLD, calibrated)
     print(f"\ncalibrated threshold {threshold:.2f} "
           f"(regex general_chat recall on val: {floor:.4f})")
 
