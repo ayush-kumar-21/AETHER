@@ -21,9 +21,10 @@ def main() -> int:
         model = json.load(fh)
 
     gold_rows = generate.read_csv(os.path.join(generate.DATA_DIR, "gold.csv"))
+    table = export.build_table(model)
 
     def classify(text: str) -> str:
-        return export.classify(model, text)
+        return export.classify(model, text, table)
 
     model_gold = evaluate.report_fn(classify, gold_rows, "model / GOLD")
     regex_gold = evaluate.report_fn(baseline.classify, gold_rows, "regex / GOLD")
