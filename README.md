@@ -6,9 +6,10 @@
 A cross-platform AI desktop automation agent driven by remote models.
 
 Aether is a Spotlight-style floating command bar that reads your screen, talks to
-you, and drives your desktop. Nothing is downloaded and nothing is compiled:
-three models on Groq — one that reads the screen, one that reasons, one
-that answers fast — split the work behind a single key.
+you, and drives your desktop. Inference is remote: three models on Groq — one
+that reads the screen, one that reasons, one that answers fast — split the
+work behind a single key, so nothing is downloaded and nothing is compiled to
+run them.
 
 ```
 ┌──────────────────────────────────────────────────┐
@@ -107,6 +108,25 @@ warning naming the setting and runs without a global kill switch.
 > `NSEvent` and never subscribes to system-defined events: it reads the keycode
 > and flags off the `CGEvent` directly, which is all a modifier chord needs.
 
+### OS work runs in a supervised child process
+
+Screen capture, synthetic input and app launching all end up calling into
+unsafe FFI — Accessibility APIs on macOS, Win32 on Windows, X11 on Linux —
+code that can hold permissions the rest of Aether needs but cannot itself
+audit. A fault there is a process-level fault: a bad pointer or a driver
+panic does not raise a Go error, it takes the process down. If that code ran
+inside the backend, it would take the orchestrator with it — the worker, the
+memory store, and whatever plan was mid-flight, gone with no chance to report
+what happened.
+
+So that layer is `aether-sys`, a small Rust binary the backend spawns as a
+child process and talks to over a local socket. It ships prebuilt in every
+release, same as the Go binary — nothing to install yourself — but it is a
+second compiled binary in the download, not one. If it crashes, the backend
+notices the socket close, reports the failure up the same path as any other
+tool error, and stops — the run aborts rather than silently resuming against
+a process that is no longer there.
+
 ### Complex plans ask first
 
 Paths 2 and 3 above hand anything the deterministic planner cannot handle to
@@ -169,8 +189,11 @@ aether-agent/
 ├── backend/       Go — planner, vision loop, automation, memory
 │   ├── cmd/aether/  entry point onto the JSON-lines bridge
 │   ├── cmd/proxy/   an HTTP harness for driving the backend by hand
-│   ├── sys/         the only door to the OS (cgo: AppKit, CoreGraphics)
+│   ├── sys/         the only door to the OS (cgo: AppKit, CoreGraphics; app
+│   │                launching is a gRPC call to the aether-sys sidecar)
 │   └── go.mod
+├── rust/          Rust — aether-sys, the supervised child process that does
+│   └── aether-sys/  app launching, spawned and restarted by backend/sys
 └── frontend/    Flutter — the floating command bar
     ├── lib/         Dart: command bar, skills panel, backend client
     └── macos/       Swift: the window shell and its two shapes
@@ -182,6 +205,9 @@ cd aether-agent
 
 # Backend: fetch the one dependency and build
 cd backend && go build ./... && cd ..
+
+# Sidecar: the second binary that does the actual OS work
+cd rust && cargo build --release && cd ..
 
 # Configure your model credentials — read the comments, they matter
 cp .env.example .env

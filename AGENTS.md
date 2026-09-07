@@ -5,7 +5,13 @@ This repository contains two coupled applications:
 - `backend/`: Go 1.26+ backend for planning, automation, memory, protocol, and platform integration.
 - `frontend/`: Flutter macOS desktop UI that launches the backend as a child process and speaks JSON-lines over stdin/stdout.
 
-`python/` is a third tree, but not a third coupled application: it trains
+`rust/` is a third tree, coupled to `backend/` rather than standalone: `aether-sys`
+is a small Rust binary the backend spawns as a supervised child process and
+talks to over gRPC to do the OS work that can no longer safely live in-process
+(app launching today). `backend/sys/client.go` is the Go side of that seam, and
+`proto/aether_sys.proto` is the contract both languages implement against.
+
+`python/` is a fourth tree, but not another coupled application: it trains
 `backend/classifier/model.json` offline and ships nothing. Aether runs with no
 Python installed. See `python/README.md`.
 
@@ -58,6 +64,8 @@ Useful commands:
 - `backend/protocol/`
 - `backend/cmd/aether/`
 - `backend/sys/`
+- `rust/aether-sys/`
+- `proto/aether_sys.proto`
 - `frontend/lib/backend.dart`
 - `frontend/lib/command_bar.dart`
 - `frontend/lib/app_shell.dart`
@@ -65,6 +73,6 @@ Useful commands:
 
 ## Subagents
 
-`.claude/agents/` splits this repo into nine agents by file ownership, so
+`.claude/agents/` splits this repo into twelve agents by file ownership, so
 several can work at once without racing. See `.claude/agents/README.md` for the
 ownership map and which combinations are safe in parallel.

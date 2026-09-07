@@ -64,14 +64,17 @@ jobs:
           - os: macos-latest
             name: macos-arm64
             binary: aether
+            sidecar: aether-sys
             archive: Aether-macos-arm64.zip
           - os: ubuntu-latest
             name: linux-x86_64
             binary: aether
+            sidecar: aether-sys
             archive: Aether-linux-x86_64.tar.gz
           - os: windows-latest
             name: windows-x86_64
             binary: aether.exe
+            sidecar: aether-sys.exe
             archive: Aether-windows-x86_64.zip
     steps:
       - uses: actions/checkout@v7
@@ -81,6 +84,18 @@ jobs:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
 
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust
+
+      # X11 headers for the Linux frontmost check; the other two platforms
+      # link against system frameworks already present on the runner.
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev
+
       # -trimpath so the binary carries no build-machine paths, and -s -w to
       # drop the symbol table: this ships to users, and neither is anything
       # they can use.
@@ -88,6 +103,17 @@ jobs:
         run: |
           mkdir -p dist/Aether
           go build -trimpath -ldflags="-s -w" -o "dist/Aether/${{ matrix.binary }}" ./cmd/aether
+
+      # The sidecar ships next to the Go binary: Go spawns it as a child
+      # process at runtime, so the archive is not a complete, runnable
+      # Aether without it.
+      - name: Build the sidecar
+        working-directory: rust
+        run: cargo build --release
+
+      - name: Place the sidecar next to the backend
+        shell: bash
+        run: cp "../rust/target/release/${{ matrix.sidecar }}" "dist/Aether/${{ matrix.sidecar }}"
 
       - name: Smoke-test the binary
         if: runner.os != 'Windows'

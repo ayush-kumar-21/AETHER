@@ -13,6 +13,23 @@ repos:
       - id: go-vet-mod
       - id: go-build-mod
 
+  # The Rust sidecar mirrors CI's rust job locally. Scoped to rust/ so a
+  # commit touching only backend/ or frontend/ never needs cargo installed.
+  - repo: local
+    hooks:
+      - id: cargo-fmt
+        name: cargo fmt (rust/)
+        entry: cargo fmt --manifest-path rust/Cargo.toml --check
+        language: system
+        files: ^rust/
+        pass_filenames: false
+      - id: cargo-clippy
+        name: cargo clippy (rust/)
+        entry: cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings
+        language: system
+        files: ^rust/
+        pass_filenames: false
+
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:

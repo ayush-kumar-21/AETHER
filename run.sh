@@ -4,12 +4,13 @@
 #
 # Usage:
 #   ./run.sh              run the Flutter frontend (default)
-#   ./run.sh build        build the backend binary into backend/aether
+#   ./run.sh build        build the backend binary into backend/aether, and the sidecar
 #   ./run.sh proxy        run the HTTP proxy on localhost:8765
 #   ./run.sh proxy 9000   run the proxy on port 9000
 #   ./run.sh all          run both the proxy and Flutter frontend
 #   ./run.sh train        regenerate data, retrain the classifier, refresh parity.json
 #   ./run.sh proto        regenerate backend/sys/pb from proto/aether_sys.proto
+#   ./run.sh sidecar      build the aether-sys binary into rust/target/debug
 #
 # To use with Bruno for API testing:
 #   1. Start the proxy: ./run.sh proxy
@@ -29,15 +30,24 @@ set -euo pipefail
 root="$(cd "$(dirname "$0")" && pwd)"
 mode="${1:-flutter}"
 
+build_sidecar() {
+  cargo build --manifest-path "$root/rust/Cargo.toml"
+}
+
 build_backend() {
   cd "$root/backend"
   go build -o aether ./cmd/aether
+  build_sidecar
 }
 
 case "$mode" in
   build)
     build_backend
-    echo "built $root/backend/aether" >&2
+    echo "built $root/backend/aether and $root/rust/target/debug/aether-sys" >&2
+    ;;
+  sidecar)
+    build_sidecar
+    echo "built $root/rust/target/debug/aether-sys" >&2
     ;;
   all)
     proxy_port="${2:-8765}"
@@ -84,7 +94,7 @@ case "$mode" in
     echo "regenerated backend/sys/pb" >&2
     ;;
   *)
-    echo "usage: $0 [flutter|build|proxy [port]|all [port]|train|proto] [flutter-args...]" >&2
+    echo "usage: $0 [flutter|build|proxy [port]|all [port]|train|proto|sidecar] [flutter-args...]" >&2
     exit 1
     ;;
 esac

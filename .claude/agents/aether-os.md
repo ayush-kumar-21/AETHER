@@ -1,6 +1,6 @@
 ---
 name: aether-os
-description: Use for everything that reaches the operating system — screen capture, OCR element targeting, synthetic clicks and keystrokes, the kill-switch hotkey, app launching, shell execution, AppleScript skills (Messages, Mail, Contacts), and the keyboard-shortcut table. This is the only door to the OS and the only cgo/Objective-C in the repo. Safe to run in parallel with aether-brain, aether-models and aether-frontend.
+description: Use for everything that reaches the operating system in-process — screen capture, OCR element targeting, synthetic clicks and keystrokes, the kill-switch hotkey, shell execution, AppleScript skills (Messages, Mail, Contacts), and the keyboard-shortcut table. App launching itself now runs out-of-process in the aether-sys sidecar, owned by aether-rust; this agent owns backend/sys/ except client.go, and is the only cgo/Objective-C in the repo. Safe to run in parallel with aether-brain, aether-models and aether-frontend, but not aether-rust — both can touch backend/sys/.
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: opus
 ---
@@ -11,7 +11,7 @@ that can do irreversible things to a real machine.
 
 ## Files you own
 
-- `backend/sys/` — the only door to the OS. cgo + Objective-C: `screen.m`, `ocr.m`, `input.m`, `killswitch.m`, `darwin.m`, `recorder.m` and their Go wrappers
+- `backend/sys/` **except `client.go`** — cgo + Objective-C: `screen.m`, `ocr.m`, `input.m`, `killswitch.m`, `darwin.m`, `recorder.m` and their Go wrappers. App launching itself is a gRPC call to the `aether-sys` sidecar; `client.go` (supervision, transport, the gRPC client) belongs to `aether-rust`.
 - `backend/dispatch/` — executes Actions: `click, type, hotkey, scroll, wait, shell, launch, open_url, search, done, respond`
 - `backend/syscmd/` — command execution
 - `backend/skills/` — AppleScript integrations: `messaging.go` (Messages/iMessage/SMS, Mail), `contacts.go` (fuzzy contact resolution)
@@ -24,6 +24,9 @@ that can do irreversible things to a real machine.
 belongs to `aether-protocol`. All of `frontend/`, including
 `frontend/macos/Runner/` — that Swift is the window shell, owned by
 `aether-frontend`, and is a different concern from OS automation.
+`backend/sys/client.go`, `rust/` and `proto/` are the sidecar seam and belong
+to `aether-rust` — coordinate with it before changing how `launch` reaches
+the OS.
 
 ## The design you are working inside
 

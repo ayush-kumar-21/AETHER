@@ -1,6 +1,6 @@
 # Aether subagents
 
-Eleven agents, split by **file ownership** rather than by job title. That is the
+Twelve agents, split by **file ownership** rather than by job title. That is the
 only split that makes parallelism safe: two agents editing the same file race
 and one silently loses its work. Job titles overlap; directories do not.
 
@@ -15,7 +15,8 @@ Every path in the repo has exactly one writer.
 | `aether-language` | `backend/msgintent/`, `safety/`, `claims/`, `relevance/`, `similar/` | opus | ~1.7k |
 | `aether-train` | `python/`, `backend/classifier/` | sonnet | ~1.4k |
 | `aether-models` | `backend/hf/`, `rag/`, `config/`, `bruno/` | sonnet | ~3.1k |
-| `aether-os` | `backend/sys/`, `dispatch/`, `syscmd/`, `skills/`, `shortcuts/` | opus | ~4.8k |
+| `aether-os` | `backend/sys/` **except** `client.go`, `dispatch/`, `syscmd/`, `skills/`, `shortcuts/` | opus | ~4.8k |
+| `aether-rust` | `rust/`, `proto/`, `backend/sys/client.go` | opus | — |
 | `aether-memory` | `backend/memory/`, `facts/` | sonnet | ~1.4k |
 | `aether-frontend` | all of `frontend/` **except** `lib/backend.dart` | sonnet | ~1.9k |
 | `aether-release` | `.github/`, `.pre-commit-config.yaml`, `run.sh`, `.air/`, `frontend/analysis_options.yaml` | sonnet | — |
@@ -50,6 +51,12 @@ Five boundaries are drawn deliberately against intuition:
   fit in one context, and — worse — let routing bugs be "fixed" by loosening a
   precision-tuned regex from the calling side.
 
+- **`backend/sys/client.go` belongs to `aether-rust`, not `aether-os`.** It is
+  the Go half of the gRPC seam to `aether-sys` — the sidecar's supervision,
+  transport and wire types — and changes in lockstep with `rust/` and
+  `proto/aether_sys.proto`, not with the cgo/AppleScript surface the rest of
+  `backend/sys/` belongs to.
+
 `backend/claims/` does not exist yet and is assigned in advance, to
 `aether-language`. That is the point: an unowned path a task is about to create
 is how two agents end up writing the same package from two different prompts.
@@ -67,7 +74,7 @@ The split is by **cost of being wrong**, not by difficulty:
 
 | Model | Agents | Why |
 |---|---|---|
-| opus | `security`, `protocol`, `os`, `brain`, `language` | Every failure here is silent. A missed vulnerability, a half-updated wire contract, a bad `CGEvent` path, a routing regression, a loosened safety gate — none of them fail loudly, so none of them prompt a second look. |
+| opus | `security`, `protocol`, `os`, `rust`, `brain`, `language` | Every failure here is silent. A missed vulnerability, a half-updated wire contract, a bad `CGEvent` path, a divergence between `fold.rs` and Go's `Fold`, a routing regression, a loosened safety gate — none of them fail loudly, so none of them prompt a second look. |
 | sonnet | `models`, `memory`, `frontend`, `release`, `docs`, `train` | Bounded surfaces with fast, loud feedback — `flutter test`, a red CI run, a visibly wrong reply, `aether_train.check` failing. A mistake announces itself. |
 
 `aether-security` is Opus despite writing nothing at all. It is the one agent
@@ -92,6 +99,7 @@ check the other side in the same pass, or hand it off explicitly.
 | `relevance` scoring | `aether-language` | `aether-os` — `shortcuts/` and `syscmd/` both rank through it |
 | Skill card prefill verbs | `aether-frontend` (`skills.dart`) | `aether-language` (`msgintent.go`), `aether-brain` (`planner.go` regexes) |
 | `aether/window` channel | `aether-frontend` (both halves) | — self-contained, which is why they are one agent |
+| `fold.rs` / Go's `Fold` | `aether-rust` (`rust/aether-sys/src/fold.rs`, `backend/sys/client.go`) | itself, both halves — one name-folding spec implemented twice, pinned by `fold.json`; regenerate the fixture in the same commit as either side |
 
 The prefill one is the easiest to break silently: a card whose verb the planner
 no longer matches still renders perfectly and just stops working.
@@ -106,6 +114,8 @@ Safe in parallel — disjoint files:
   `features.py` is changing — see below
 - `aether-memory` + anything
 - `aether-security` + anything (it never writes)
+- `aether-rust` + anything **except** `aether-os`, since both can touch
+  `backend/sys/` — coordinate before either lands
 
 **Not** safe in parallel:
 
