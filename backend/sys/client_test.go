@@ -170,3 +170,45 @@ func TestStopLeavesNoOrphanAndRemovesTheSocket(t *testing.T) {
 		t.Errorf("socket %s survived shutdown", socket)
 	}
 }
+
+// TestStopRacingACrashRestartLeavesNoOrphan targets the window between
+// watch()'s crash detection and spawn()'s commit of the restarted child.
+// Landing Stop() there must not let the new child slip through: spawn()
+// re-checks stopping under the same lock it commits s.cmd under, so a Stop()
+// that got there first kills the restarted process before it is ever
+// published. Run under -race, since that window is exactly where watch() and
+// Stop() touch s.cmd, s.stopping and s.running concurrently.
+func TestStopRacingACrashRestartLeavesNoOrphan(t *testing.T) {
+	if _, err := exec.LookPath("pgrep"); err != nil {
+		t.Skip("pgrep not available to verify no orphan survives")
+	}
+	fake := buildFake(t)
+
+	for i := 0; i < 20; i++ {
+		side, err := StartSidecar(fake, SidecarOptions{
+			Env:            []string{"FAKE_MODE=crash-after-ready"},
+			RestartBackoff: 5 * time.Millisecond,
+			MaxRestarts:    5,
+		})
+		if err != nil {
+			t.Fatalf("start: %v", err)
+		}
+		// crash-after-ready fires ~100ms after ready; Stop shortly after that
+		// to land inside (or just around) the crash -> restart window.
+		time.Sleep(90 * time.Millisecond)
+		if err := side.Stop(); err != nil {
+			t.Fatalf("stop: %v", err)
+		}
+		if side.Running() {
+			t.Fatalf("iteration %d: Running() true immediately after Stop", i)
+		}
+	}
+
+	// A leaked restart takes a moment to become observable as a live process;
+	// give it one before checking for real rather than trusting Running().
+	time.Sleep(300 * time.Millisecond)
+	out, _ := exec.Command("pgrep", "-f", fake).Output()
+	if pids := strings.TrimSpace(string(out)); pids != "" {
+		t.Errorf("orphaned aether-sys process(es) survived Stop:\n%s", pids)
+	}
+}

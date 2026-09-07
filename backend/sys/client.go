@@ -191,7 +191,23 @@ func (s *Sidecar) spawn() error {
 		return fmt.Errorf("dial sidecar: %w", err)
 	}
 
+	// spawn is the only place that actually knows whether the child it just
+	// started should be kept: a Stop() that lands between watch()'s pre-check
+	// and this point would otherwise see only the old, already-dead cmd, tear
+	// down the runtime directory, and return — while this child goes on to be
+	// registered as s.cmd with nobody left holding a reference to it. That is
+	// an orphaned process holding Accessibility permission, the exact failure
+	// this whole child-process design exists to prevent. So the check and the
+	// commit happen under the same lock: if Stop() got there first, this child
+	// is killed here rather than published.
 	s.mu.Lock()
+	if s.stopping {
+		s.mu.Unlock()
+		_ = conn.Close()
+		_ = cmd.Process.Kill()
+		<-es.done // still exactly one reap for this generation
+		return errors.New("sidecar stopping; not restarting")
+	}
 	s.cmd = cmd
 	s.exit = es
 	s.conn = conn
@@ -208,6 +224,11 @@ func (s *Sidecar) watch(cmd *exec.Cmd, es *exitSignal) {
 	<-es.done
 	err := es.err
 
+	// stopping here is a best-effort early-out, not the guarantee: it can only
+	// narrow the window before the restart below, never close it. spawn()'s own
+	// stopping check, taken under the same lock as the commit of s.cmd, is what
+	// actually prevents a restarted child from being orphaned by a concurrent
+	// Stop().
 	s.mu.Lock()
 	if s.stopping || s.cmd != cmd {
 		s.mu.Unlock()
