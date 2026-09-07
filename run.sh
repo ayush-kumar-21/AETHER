@@ -9,6 +9,7 @@
 #   ./run.sh proxy 9000   run the proxy on port 9000
 #   ./run.sh all          run both the proxy and Flutter frontend
 #   ./run.sh train        regenerate data, retrain the classifier, refresh parity.json
+#   ./run.sh proto        regenerate backend/sys/pb from proto/aether_sys.proto
 #
 # To use with Bruno for API testing:
 #   1. Start the proxy: ./run.sh proxy
@@ -69,8 +70,21 @@ case "$mode" in
       && python3 -m aether_train.train \
       && python3 -m aether_train.parity
     ;;
+  proto)
+    if ! command -v protoc >/dev/null 2>&1; then
+      echo "protoc not found; install it with: brew install protobuf" >&2
+      exit 1
+    fi
+    cd "$root"
+    PATH="$PATH:$(go env GOPATH)/bin" protoc \
+      --proto_path=proto \
+      --go_out=backend/sys/pb --go_opt=paths=source_relative \
+      --go-grpc_out=backend/sys/pb --go-grpc_opt=paths=source_relative \
+      proto/aether_sys.proto
+    echo "regenerated backend/sys/pb" >&2
+    ;;
   *)
-    echo "usage: $0 [flutter|build|proxy [port]|all [port]|train] [flutter-args...]" >&2
+    echo "usage: $0 [flutter|build|proxy [port]|all [port]|train|proto] [flutter-args...]" >&2
     exit 1
     ;;
 esac

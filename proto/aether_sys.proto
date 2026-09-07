@@ -1,0 +1,83 @@
+syntax = "proto3";
+
+// The Go orchestrator talks to the Rust sidecar through this file and nothing
+// else. It is the single source of truth: Go's generated code is committed
+// under backend/sys/pb, and Rust generates at build time from the same file.
+package aether.sys.v1;
+
+option go_package = "github.com/azuredrive/aether/backend/sys/pb;pb";
+
+message Empty {}
+
+// InstalledApp is one entry in the application index.
+//
+// launch_path is an opaque platform handle, never parsed by Go: an .app bundle
+// path on macOS, a .desktop id on Linux, a shortcut path on Windows. Go matches
+// on display_name and hands launch_path back untouched.
+message InstalledApp {
+  string display_name = 1;
+  string launch_path = 2;
+}
+
+message InstalledApps {
+  repeated InstalledApp apps = 1;
+}
+
+// LaunchRequest asks the sidecar to bring an application to the front.
+//
+// folded_name is folded by Go, because Go owns folding. The sidecar folds only
+// what it reads back from the operating system, and compares the two.
+// wait_ms of 0 means launch without confirming it came forward.
+message LaunchRequest {
+  string launch_path = 1;
+  string display_name = 2;
+  string folded_name = 3;
+  int64 wait_ms = 4;
+}
+
+// LaunchResult mirrors today's (bool, string) return exactly. The detail is a
+// short phrase fit to show a user or feed back to a model: "no application by
+// that name" is actionable where a bare false is not.
+message LaunchResult {
+  bool ok = 1;
+  string detail = 2;
+}
+
+message OpenURLRequest {
+  string url = 1;
+  string browser_launch_path = 2;
+}
+
+message FrontmostApp {
+  string display_name = 1;
+  string folded_name = 2;
+}
+
+message WaitRequest {
+  string folded_name = 1;
+  int64 timeout_ms = 2;
+}
+
+message WaitResult {
+  bool matched = 1;
+  FrontmostApp frontmost = 2;
+}
+
+message HealthStatus {
+  string version = 1;
+  string platform = 2;
+}
+
+service Apps {
+  rpc ListInstalled(Empty) returns (InstalledApps);
+  rpc Launch(LaunchRequest) returns (LaunchResult);
+  rpc OpenURL(OpenURLRequest) returns (LaunchResult);
+  rpc Frontmost(Empty) returns (FrontmostApp);
+  // The deadline lives server-side. Polled across a socket at the 15 ms
+  // interval Go uses today, this would be sixty-six round trips a second.
+  rpc WaitFrontmost(WaitRequest) returns (WaitResult);
+}
+
+service Health {
+  rpc Check(Empty) returns (HealthStatus);
+}

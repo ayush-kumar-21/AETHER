@@ -1,0 +1,21 @@
+[package]
+name = "aether-sys"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Aether's operating-system sidecar. Spawned and supervised by the Go orchestrator."
+
+[dependencies]
+tonic = "0.12"
+prost = "0.13"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-std", "io-util"] }
+tokio-stream = { version = "0.1", features = ["net"] }
+tower = "0.5"
+unicode-general-category = "1"
+
+[build-dependencies]
+tonic-build = "0.12"
+protoc-bin-vendored = "3"
+
+[dev-dependencies]
+tempfile = "3"
