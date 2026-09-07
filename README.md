@@ -207,7 +207,7 @@ cd aether-agent
 cd backend && go build ./... && cd ..
 
 # Sidecar: the second binary that does the actual OS work
-cd rust && cargo build --release && cd ..
+cd rust && cargo build && cd ..
 
 # Configure your model credentials — read the comments, they matter
 cp .env.example .env

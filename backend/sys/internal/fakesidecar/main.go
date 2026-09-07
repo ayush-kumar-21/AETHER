@@ -93,6 +93,20 @@ func main() {
 			os.Exit(1)
 		}()
 	}
+	// crash-once-after-ready needs state across a restart, which a fresh
+	// process cannot keep in memory — the marker file left behind by the
+	// first run is what tells the second one it has already crashed, so it
+	// can stay up instead and let a "healthy again" test observe that.
+	if mode == "crash-once-after-ready" {
+		marker := os.Getenv("FAKE_CRASH_MARKER")
+		if _, err := os.Stat(marker); os.IsNotExist(err) {
+			_ = os.WriteFile(marker, []byte("crashed"), 0o600)
+			go func() {
+				time.Sleep(100 * time.Millisecond)
+				os.Exit(1)
+			}()
+		}
+	}
 
 	_ = srv.Serve(listener)
 }

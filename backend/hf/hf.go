@@ -221,7 +221,7 @@ func (c *Client) PlanTask(task, memory, screen, shortcutsText string) []map[stri
 		"  reasoning: string (brief explanation)\n" +
 		"  x: integer (pixel X, only for click/scroll)\n" +
 		"  y: integer (pixel Y, only for click/scroll)\n\n")
-	b.WriteString(dispatch.LaunchReference + "\n\n")
+	b.WriteString(dispatch.LaunchReference() + "\n\n")
 	// Looked up for this task on this OS rather than left to recall. A model
 	// asked to remember shortcuts is confidently wrong across platforms, and a
 	// wrong chord is not a no-op — it goes to whatever has focus and does
@@ -521,7 +521,7 @@ func (c *Client) DecideNextAction(goal string, shot sys.Screenshot,
 		` "text":"", "command":"", "reasoning":"",` + "\n" +
 		` "expect":"<what this action should cause>",` + "\n" +
 		` "prev_met":true|false|null}` + "\n\n")
-	b.WriteString(dispatch.LaunchReference + "\n\n")
+	b.WriteString(dispatch.LaunchReference() + "\n\n")
 	// Looked up for this task on this OS rather than left to recall. A model
 	// asked to remember shortcuts is confidently wrong across platforms, and a
 	// wrong chord is not a no-op — it goes to whatever has focus and does

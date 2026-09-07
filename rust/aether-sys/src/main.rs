@@ -41,18 +41,40 @@ async fn main() -> ExitCode {
         }
     };
 
-    // SIGTERM is the orchestrator asking politely; Ctrl-C is a developer.
+    // Go holds the write end of our stdin. SIGKILL cannot be caught, so it's
+    // the one way the parent's death is ever observed: when the Go process
+    // dies for any reason, its end of the pipe closes, and a read on this end
+    // returns EOF. Go never has to write anything for this to work.
+    let parent_gone = async {
+        use tokio::io::AsyncReadExt;
+        let mut stdin = tokio::io::stdin();
+        let mut buf = [0u8; 1];
+        // Ok(0) is EOF; an error also means this end can no longer be trusted
+        // to tell us the parent is alive. Either way, stop.
+        while let Ok(n) = stdin.read(&mut buf).await {
+            if n == 0 {
+                break;
+            }
+        }
+    };
+
+    // SIGTERM is the orchestrator asking politely; Ctrl-C is a developer;
+    // stdin EOF is the orchestrator gone without a chance to ask at all.
     let shutdown = async move {
         #[cfg(unix)]
         {
             tokio::select! {
                 _ = term.recv() => {}
                 _ = tokio::signal::ctrl_c() => {}
+                _ = parent_gone => {}
             }
         }
         #[cfg(not(unix))]
         {
-            let _ = tokio::signal::ctrl_c().await;
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = parent_gone => {}
+            }
         }
     };
 

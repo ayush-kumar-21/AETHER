@@ -44,7 +44,7 @@ func kinds(steps []Step) []string {
 // other would only mean writing the test twice.
 func nativeOnly(t *testing.T) {
 	t.Helper()
-	if !sys.CanLaunchNatively {
+	if !sys.CanLaunchNatively() {
 		t.Skip("no native launch path on this platform")
 	}
 }

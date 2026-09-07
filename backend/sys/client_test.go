@@ -130,6 +130,72 @@ func TestRepeatedCrashesStopTheRestartLoop(t *testing.T) {
 	}
 }
 
+// TestRestartsResetAfterAHealthyRun covers the counter that used to only
+// ever increment: five crashes spread across an otherwise-healthy lifetime
+// (not five in a row) must not permanently stop the supervisor from
+// restarting. This uses HealthyResetAfter set far below production's 60s so
+// the test does not have to wait a minute.
+func TestRestartsResetAfterAHealthyRun(t *testing.T) {
+	var crashes atomic.Int32
+	marker := filepath.Join(t.TempDir(), "crashed-once")
+	side, err := StartSidecar(buildFake(t), SidecarOptions{
+		Env: []string{
+			"FAKE_MODE=crash-once-after-ready",
+			"FAKE_CRASH_MARKER=" + marker,
+		},
+		RestartBackoff:    10 * time.Millisecond,
+		HealthyResetAfter: 100 * time.Millisecond,
+		MaxRestarts:       2,
+		OnCrash:           func(error) { crashes.Add(1) },
+	})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer side.Stop()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) && crashes.Load() == 0 {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if crashes.Load() == 0 {
+		t.Fatal("the first crash never happened; nothing to reset")
+	}
+
+	// Long enough to clear HealthyResetAfter after the restart lands.
+	time.Sleep(500 * time.Millisecond)
+
+	side.mu.Lock()
+	restarts := side.restarts
+	side.mu.Unlock()
+	if restarts != 0 {
+		t.Errorf("restarts = %d after a healthy run past HealthyResetAfter; want 0", restarts)
+	}
+}
+
+// TestCanLaunchNativelyReflectsTheSidecarNotThePlatform covers the fix that
+// replaced a hardcoded runtime.GOOS=="darwin" check (dead since `open` is no
+// longer called by anything — launching goes through the sidecar on all
+// three platforms) with a check of what's actually available: the sidecar.
+func TestCanLaunchNativelyReflectsTheSidecarNotThePlatform(t *testing.T) {
+	defer UseSidecar(nil)
+
+	UseSidecar(nil)
+	if CanLaunchNatively() {
+		t.Error("CanLaunchNatively() = true with no sidecar installed")
+	}
+
+	side, err := StartSidecar(buildFake(t), SidecarOptions{})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer side.Stop()
+	UseSidecar(side)
+
+	if !CanLaunchNatively() {
+		t.Error("CanLaunchNatively() = false with a running sidecar; launching is no longer platform-gated")
+	}
+}
+
 func TestPermissionDeniedSurvivesTheBoundary(t *testing.T) {
 	side, err := StartSidecar(buildFake(t), SidecarOptions{})
 	if err != nil {

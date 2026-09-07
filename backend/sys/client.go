@@ -11,6 +11,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"os"
 	"os/exec"
@@ -30,6 +31,11 @@ type SidecarOptions struct {
 	StartTimeout   time.Duration
 	RestartBackoff time.Duration
 	MaxRestarts    int
+	// HealthyResetAfter is how long a (re)started sidecar has to stay up
+	// before its restart count is forgiven. Without this, restarts only ever
+	// accumulates, and five crashes spread over hours of otherwise-healthy
+	// runtime would permanently stop the supervisor from restarting.
+	HealthyResetAfter time.Duration
 	// Env is appended to the child's environment. Tests use it; production
 	// leaves it nil.
 	Env []string
@@ -47,6 +53,9 @@ func (o SidecarOptions) withDefaults() SidecarOptions {
 	}
 	if o.MaxRestarts == 0 {
 		o.MaxRestarts = config.SidecarMaxRestarts
+	}
+	if o.HealthyResetAfter == 0 {
+		o.HealthyResetAfter = 60 * time.Second
 	}
 	return o
 }
@@ -71,6 +80,7 @@ type Sidecar struct {
 	mu       sync.Mutex
 	cmd      *exec.Cmd
 	exit     *exitSignal
+	stdin    io.WriteCloser // held open for the child's parent-death watchdog; see spawn
 	conn     *grpc.ClientConn
 	apps     pb.AppsClient
 	stopping bool
@@ -141,6 +151,16 @@ func (s *Sidecar) spawn() error {
 	if err != nil {
 		return fmt.Errorf("pipe sidecar stdout: %w", err)
 	}
+	// The write end the sidecar's parent-death watchdog relies on: without an
+	// explicit Stdin, exec.Cmd connects the child's stdin to /dev/null, which
+	// reads as an immediate EOF and would make the watchdog fire the instant
+	// the child starts. Held open (never closed except by Stop, or by this
+	// process dying) so the read end only sees EOF when it is actually meant
+	// to: this process is gone.
+	stdin, err := cmd.StdinPipe()
+	if err != nil {
+		return fmt.Errorf("pipe sidecar stdin: %w", err)
+	}
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", s.binary, err)
 	}
@@ -204,19 +224,37 @@ func (s *Sidecar) spawn() error {
 	if s.stopping {
 		s.mu.Unlock()
 		_ = conn.Close()
+		_ = stdin.Close()
 		_ = cmd.Process.Kill()
 		<-es.done // still exactly one reap for this generation
 		return errors.New("sidecar stopping; not restarting")
 	}
 	s.cmd = cmd
 	s.exit = es
+	s.stdin = stdin
 	s.conn = conn
 	s.apps = pb.NewAppsClient(conn)
 	s.running = true
 	s.mu.Unlock()
 
 	go s.watch(cmd, es)
+	go s.resetRestartsIfHealthy(cmd)
 	return nil
+}
+
+// resetRestartsIfHealthy forgives past restarts once cmd has stayed up long
+// enough to call it healthy (SidecarOptions.HealthyResetAfter), rather than
+// letting failures from hours ago count against MaxRestarts forever. This
+// doesn't need to be sophisticated — just not "never resets, ever".
+func (s *Sidecar) resetRestartsIfHealthy(cmd *exec.Cmd) {
+	time.Sleep(s.opts.HealthyResetAfter)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// cmd != s.cmd means this generation already exited (and possibly was
+	// replaced) before reaching the healthy mark; nothing to forgive.
+	if s.cmd == cmd && s.running {
+		s.restarts = 0
+	}
 }
 
 // watch reports an unexpected exit and restarts, up to MaxRestarts.
@@ -240,6 +278,9 @@ func (s *Sidecar) watch(cmd *exec.Cmd, es *exitSignal) {
 	limit := s.opts.MaxRestarts
 	if s.conn != nil {
 		_ = s.conn.Close()
+	}
+	if s.stdin != nil {
+		_ = s.stdin.Close()
 	}
 	s.mu.Unlock()
 
@@ -281,11 +322,14 @@ func (s *Sidecar) watch(cmd *exec.Cmd, es *exitSignal) {
 func (s *Sidecar) Stop() error {
 	s.mu.Lock()
 	s.stopping = true
-	cmd, conn, es := s.cmd, s.conn, s.exit
+	cmd, conn, es, stdin := s.cmd, s.conn, s.exit, s.stdin
 	s.mu.Unlock()
 
 	if conn != nil {
 		_ = conn.Close()
+	}
+	if stdin != nil {
+		_ = stdin.Close()
 	}
 	if cmd != nil && cmd.Process != nil {
 		_ = cmd.Process.Signal(os.Interrupt)

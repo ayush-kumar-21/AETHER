@@ -28,10 +28,15 @@ import (
 // A key the prompt offers but the dispatcher cannot press fails at runtime; a
 // key the dispatcher supports but the prompt omits is a shortcut the model
 // never tries. One source, so neither can happen.
-var (
-	HotkeyReference = config.HotkeyReference(sys.AvailableKeys())
-	LaunchReference = config.LaunchReference(sys.CanLaunchNatively)
-)
+var HotkeyReference = config.HotkeyReference(sys.AvailableKeys())
+
+// LaunchReference is a function, not a var: sys.CanLaunchNatively reflects
+// whether the sidecar is up, and the sidecar starts partway through main(),
+// after package vars are already initialised. A var here would freeze at
+// whatever CanLaunchNatively said before the sidecar ever started.
+func LaunchReference() string {
+	return config.LaunchReference(sys.CanLaunchNatively())
+}
 
 // MaxWait is the longest a single wait step may pause for.
 //
@@ -165,7 +170,7 @@ func (d *Dispatcher) launch(a Action) string {
 	if name == "" {
 		return "Failed to launch: no application name was given."
 	}
-	if !sys.CanLaunchNatively {
+	if !sys.CanLaunchNatively() {
 		return fmt.Sprintf("Action failed: could not open %s — native app "+
 			"launching is macOS-only (this is %s).", name, config.Platform)
 	}
@@ -183,7 +188,7 @@ func (d *Dispatcher) openURL(a Action) string {
 	if url == "" {
 		return "Failed to open URL: no address was given."
 	}
-	if !sys.CanLaunchNatively {
+	if !sys.CanLaunchNatively() {
 		return fmt.Sprintf("Action failed: could not open %s — native URL "+
 			"opening is macOS-only (this is %s).", url, config.Platform)
 	}

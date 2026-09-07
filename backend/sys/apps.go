@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"os/exec"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -50,19 +48,20 @@ var aliases = map[string]string{
 // CanLaunchNatively reports whether the deterministic launch path exists at
 // all.
 //
-// Callers branch on this rather than on the platform string, so a macOS box
-// without `open` (it has never happened, but the check is one line) degrades to
-// keystrokes instead of failing. It also decides what the prompts advertise:
-// offering a model a launch action the dispatcher cannot perform spends a step
-// on something that was never going to land.
-var CanLaunchNatively = canLaunchNatively()
-
-func canLaunchNatively() bool {
-	if runtime.GOOS != "darwin" {
-		return false
-	}
-	_, err := exec.LookPath("open")
-	return err == nil
+// Callers branch on this rather than on the platform string: launching now
+// goes through the sidecar on all three platforms, so the only thing that
+// actually gates it is whether the sidecar is up, not which OS this is. It
+// also decides what the prompts advertise: offering a model a launch action
+// the dispatcher cannot perform spends a step on something that was never
+// going to land.
+//
+// A function rather than a var computed at package-init: the sidecar starts
+// partway through main(), well after Go has finished initialising package
+// vars, so a var here would freeze at "not available" forever.
+func CanLaunchNatively() bool {
+	sidecarMu.RLock()
+	defer sidecarMu.RUnlock()
+	return sidecar != nil
 }
 
 // LaunchTimeout is how long to wait for a launched app to reach the front.

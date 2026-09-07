@@ -5,13 +5,19 @@ use objc2_foundation::{NSString, NSURL};
 
 use super::{Index, LaunchError, Platform};
 
-/// Matches Go's appDirs in backend/sys/apps.go:26, in the same order, so
-/// first-writer-wins produces the same winner Go produces today.
+/// Matches Go's old appDirs (git show 6c0ebb8:backend/sys/apps.go), in the
+/// same order, so first-writer-wins produces the same winner Go produced
+/// before this port. Finder lives only in /System/Library/CoreServices, so
+/// dropping it is not a smaller list, it's a launch that no longer works.
+/// `$HOME/Applications` is appended last: Go's original list never had it,
+/// but there is no reason to drop a per-user directory either.
 fn app_dirs() -> Vec<String> {
     let mut dirs = vec![
         "/Applications".to_string(),
+        "/Applications/Utilities".to_string(),
         "/System/Applications".to_string(),
         "/System/Applications/Utilities".to_string(),
+        "/System/Library/CoreServices".to_string(),
     ];
     if let Ok(home) = std::env::var("HOME") {
         dirs.push(format!("{home}/Applications"));
@@ -128,6 +134,38 @@ mod tests {
         assert_eq!(
             display_name("/Applications/Node.js.app"),
             Some("Node.js".to_string())
+        );
+    }
+
+    #[test]
+    fn app_dirs_includes_core_services_where_finder_lives() {
+        // Regression: an earlier version of this list dropped
+        // /System/Library/CoreServices, and Finder lives nowhere else, so
+        // "open finder" returned NOT_FOUND.
+        let dirs = app_dirs();
+        assert!(
+            dirs.contains(&"/System/Library/CoreServices".to_string()),
+            "app_dirs must include CoreServices, or Finder cannot be found: {dirs:?}"
+        );
+        assert!(
+            dirs.contains(&"/Applications/Utilities".to_string()),
+            "app_dirs must include /Applications/Utilities: {dirs:?}"
+        );
+    }
+
+    #[test]
+    fn app_dirs_matches_gos_original_order_before_the_users_own() {
+        let dirs = app_dirs();
+        let five = &dirs[..5];
+        assert_eq!(
+            five,
+            &[
+                "/Applications",
+                "/Applications/Utilities",
+                "/System/Applications",
+                "/System/Applications/Utilities",
+                "/System/Library/CoreServices",
+            ]
         );
     }
 }

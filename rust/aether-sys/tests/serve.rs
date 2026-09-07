@@ -35,6 +35,7 @@ fn announces_ready_then_serves_and_exits_cleanly() {
         .arg("--socket")
         .arg(&socket)
         .stdout(Stdio::piped())
+        .stdin(Stdio::piped())
         .spawn()
         .expect("spawn sidecar");
 
@@ -86,6 +87,7 @@ fn serves_health_check_and_shuts_down_cleanly_on_sigterm() {
         .arg("--socket")
         .arg(&socket)
         .stdout(Stdio::piped())
+        .stdin(Stdio::piped())
         .spawn()
         .expect("spawn sidecar");
 
@@ -148,6 +150,7 @@ fn removes_a_stale_socket_file() {
         .arg("--socket")
         .arg(&socket)
         .stdout(Stdio::piped())
+        .stdin(Stdio::piped())
         .spawn()
         .expect("spawn sidecar");
 

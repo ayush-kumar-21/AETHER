@@ -181,7 +181,7 @@ func wait(seconds float64, reason string) Step {
 // user meant, and that nothing stole focus between the six — and every one of
 // those assumptions failing types an application name into somebody's document.
 func planOpenApp(appName string) []Step {
-	if sys.CanLaunchNatively {
+	if sys.CanLaunchNatively() {
 		return []Step{step(ActionLaunch, appName, "Open "+appName)}
 	}
 	launcher := platformOr(launcherHotkey, "super")
@@ -217,7 +217,7 @@ func planURLBar(text string, searching bool) []Step {
 
 // planInBrowser navigates the browser to text — a query or an address.
 func planInBrowser(text string, searching bool, browser string) []Step {
-	if sys.CanLaunchNatively {
+	if sys.CanLaunchNatively() {
 		target, reasoning := text, "Open "+text
 		if searching {
 			target, reasoning = SearchURL(text), "Search the web for "+text
@@ -244,7 +244,7 @@ func planInBrowser(text string, searching bool, browser string) []Step {
 func planCloseApp(appName string) []Step {
 	closeKey := platformOr(closeAppHotkey, "alt+f4")
 
-	if sys.CanLaunchNatively {
+	if sys.CanLaunchNatively() {
 		return []Step{
 			step(ActionLaunch, appName, "Bring "+appName+" to the front to close it"),
 			step(ActionHotkey, closeKey, "Close "+appName),
@@ -713,7 +713,7 @@ func (p Planner) planWeb(target, frontApp string, searching bool) ([]Step, strin
 	}
 	fallback := platformOr(defaultBrowser, "Safari")
 
-	if sys.CanLaunchNatively {
+	if sys.CanLaunchNatively() {
 		// LaunchServices puts the address straight into a tab, so an open
 		// browser needs no URL-bar keystrokes either. The browser is named only
 		// when the plan already opened one — otherwise "go to github.com"

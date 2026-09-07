@@ -156,10 +156,23 @@ impl Platform for Linux {
             let Some(program) = parts.next() else {
                 continue;
             };
+            // The spawned app inherits our stdout/stderr otherwise, and our
+            // stdout is a pipe Go stops reading from after the sidecar's
+            // "ready" line — anything the app writes past the pipe buffer
+            // then blocks it forever. Null both, and don't wait on the
+            // child: this is a launch-and-forget, and Command::spawn already
+            // leaves it unreaped (a zombie) unless something calls wait().
             return Command::new(program)
                 .args(parts)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .spawn()
-                .map(|_| ())
+                .map(|mut child| {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                })
                 .map_err(|e| LaunchError::Failed(e.to_string()));
         }
         Err(LaunchError::NotFound(format!(
@@ -168,22 +181,66 @@ impl Platform for Linux {
     }
 
     fn open_url(&self, url: &str, browser_launch_path: Option<&str>) -> Result<(), LaunchError> {
-        let result = if let Some(browser) = browser_launch_path {
-            self.launch(browser, browser).and_then(|_| {
-                Command::new("xdg-open")
-                    .arg(url)
-                    .status()
-                    .map(|_| ())
-                    .map_err(|e| LaunchError::Failed(e.to_string()))
-            })
-        } else {
-            Command::new("xdg-open")
+        // xdg-open always hands off to the *default* browser, ignoring any
+        // browser just launched — so a named browser is never routed through
+        // it. Instead, pass the URL straight to that browser: `gio launch`
+        // accepts trailing arguments as files/URIs to open in the app, which
+        // is exactly what's wanted here.
+        let Some(browser) = browser_launch_path else {
+            return Command::new("xdg-open")
                 .arg(url)
                 .status()
                 .map(|_| ())
-                .map_err(|e| LaunchError::Failed(e.to_string()))
+                .map_err(|e| LaunchError::Failed(e.to_string()));
         };
-        result
+
+        let desktop_id = if browser.ends_with(".desktop") {
+            browser.to_string()
+        } else {
+            format!("{browser}.desktop")
+        };
+        let via_gio = Command::new("gio")
+            .arg("launch")
+            .arg(&desktop_id)
+            .arg(url)
+            .status();
+        if matches!(via_gio, Ok(status) if status.success()) {
+            return Ok(());
+        }
+
+        // gio unavailable: fall back to the browser's own Exec line with the
+        // URL as an argument, same as most browsers accept from the shell.
+        for dir in xdg_data_dirs() {
+            let path = std::path::Path::new(&dir)
+                .join("applications")
+                .join(&desktop_id);
+            let Ok(contents) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let Some(parsed) = parse_desktop(&contents) else {
+                continue;
+            };
+            let mut parts = parsed.exec.split_whitespace();
+            let Some(program) = parts.next() else {
+                continue;
+            };
+            return Command::new(program)
+                .args(parts)
+                .arg(url)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map(|mut child| {
+                    std::thread::spawn(move || {
+                        let _ = child.wait();
+                    });
+                })
+                .map_err(|e| LaunchError::Failed(e.to_string()));
+        }
+        Err(LaunchError::NotFound(format!(
+            "no application at {browser}"
+        )))
     }
 
     fn frontmost(&self) -> Result<Option<String>, LaunchError> {
@@ -225,6 +282,14 @@ fn active_window_via_x11() -> Result<Option<String>, String> {
         return Ok(None);
     }
 
+    // WM_CLASS, not _NET_WM_NAME: the latter is the window *title* (a
+    // browser's active tab, say), which is not the application. WM_CLASS's
+    // second (class) string is the application identity, the same thing
+    // macOS's localizedName and Windows' owning-process name mean.
+    if let Some(class) = wm_class(&conn, window)? {
+        return Ok(Some(class));
+    }
+
     let name_atom = conn
         .intern_atom(false, b"_NET_WM_NAME")
         .map_err(|e| e.to_string())?
@@ -248,6 +313,40 @@ fn active_window_via_x11() -> Result<Option<String>, String> {
     } else {
         Ok(Some(name))
     }
+}
+
+/// The class string of WM_CLASS, or None when the window has none.
+///
+/// WM_CLASS is `instance\0class\0` as a STRING property. The class (second
+/// part) is what identifies the application; the instance is often just the
+/// lowercased binary name.
+fn wm_class(
+    conn: &impl x11rb::connection::Connection,
+    window: u32,
+) -> Result<Option<String>, String> {
+    use x11rb::protocol::xproto::{AtomEnum, ConnectionExt};
+
+    let class_atom = conn
+        .intern_atom(false, b"WM_CLASS")
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?
+        .atom;
+    let reply = conn
+        .get_property(false, window, class_atom, AtomEnum::STRING, 0, u32::MAX)
+        .map_err(|e| e.to_string())?
+        .reply()
+        .map_err(|e| e.to_string())?;
+    let raw = String::from_utf8_lossy(&reply.value).into_owned();
+    Ok(parse_wm_class(&raw))
+}
+
+/// Pulls the class (second NUL-separated field) out of a raw WM_CLASS
+/// property value, falling back to the instance name if the class is
+/// somehow absent, split out so it's testable without an X11 connection.
+fn parse_wm_class(raw: &str) -> Option<String> {
+    let parts: Vec<&str> = raw.split('\0').filter(|s| !s.is_empty()).collect();
+    parts.get(1).or(parts.first()).map(|s| s.to_string())
 }
 
 #[cfg(test)]
@@ -300,5 +399,29 @@ mod tests {
     fn an_entry_without_exec_is_not_launchable() {
         let entry = "[Desktop Entry]\nType=Application\nName=Broken\n";
         assert!(parse_desktop(entry).is_none());
+    }
+
+    #[test]
+    fn wm_class_reads_the_application_not_the_window_title() {
+        // Regression: _NET_WM_NAME is the window title (e.g. a browser tab's
+        // page title), which is not the application identity. WM_CLASS's
+        // class field (the second of the two NUL-separated strings) is.
+        assert_eq!(
+            parse_wm_class("firefox\0Firefox\0"),
+            Some("Firefox".to_string())
+        );
+    }
+
+    #[test]
+    fn wm_class_falls_back_to_the_instance_if_class_is_missing() {
+        assert_eq!(
+            parse_wm_class("onlyinstance\0"),
+            Some("onlyinstance".to_string())
+        );
+    }
+
+    #[test]
+    fn wm_class_is_none_when_empty() {
+        assert_eq!(parse_wm_class(""), None);
     }
 }

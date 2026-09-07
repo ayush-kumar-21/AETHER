@@ -37,6 +37,17 @@ import (
 // lines interleaved are two lines the frontend cannot parse.
 var writeMu sync.Mutex
 
+// side is the running sidecar, set once in main(). emit's exit path reads it
+// so a closed stdout pipe stops the sidecar before the process exits — plain
+// os.Exit bypasses every deferred function, including the defer side.Stop()
+// in main(), which would otherwise orphan a child process holding
+// Accessibility permission.
+var side *sys.Sidecar
+
+// exitFunc is os.Exit, indirected so a test can observe the exit path
+// without actually terminating the test binary.
+var exitFunc = os.Exit
+
 // emit writes one event to stdout as a single JSON line.
 //
 // Unbuffered and flushed as it goes: buffered writes would let a crash strand
@@ -51,7 +62,12 @@ func emit(e protocol.Event) {
 	if _, err := os.Stdout.WriteString(line); err != nil {
 		// A closed pipe means the frontend is gone, which is a normal shutdown
 		// rather than something to report into a pipe that no longer exists.
-		os.Exit(0)
+		// os.Exit bypasses defer, so the sidecar is stopped explicitly here
+		// rather than left to outlive its parent.
+		if side != nil {
+			side.Stop()
+		}
+		exitFunc(0)
 	}
 }
 
@@ -69,19 +85,6 @@ func main() {
 	// startup.
 	if dir, err := config.DataDir(); err == nil {
 		sys.PurgeStaleCaptures(dir)
-	}
-
-	// The sidecar is where every OS call now lands — launching applications,
-	// reading the frontmost app. Same posture as memory and the shortcut
-	// database below: a failure here is logged and the backend continues,
-	// matching how the kill switch already degrades when Accessibility is
-	// denied, rather than refusing to boot over a machine missing the binary.
-	if side, err := sys.StartSidecar(sidecarBinaryPath(), sys.SidecarOptions{}); err != nil {
-		log.Printf("[aether] could not start aether-sys (%v) — continuing "+
-			"without application launching.", err)
-	} else {
-		sys.UseSidecar(side)
-		defer side.Stop()
 	}
 
 	store, err := memory.Open("")
@@ -109,6 +112,26 @@ func main() {
 
 	w := worker.New(worker.Options{Emit: emit, Memory: store, Shortcuts: chords})
 
+	// The sidecar is where every OS call now lands — launching applications,
+	// reading the frontmost app. Same posture as memory and the shortcut
+	// database above: a failure here is logged and the backend continues,
+	// matching how the kill switch already degrades when Accessibility is
+	// denied, rather than refusing to boot over a machine missing the binary.
+	//
+	// Started after the worker so OnCrash can close over it: a crashed sidecar
+	// aborts the in-flight run via w.Cancel() rather than silently resuming a
+	// plan whose executor vanished.
+	if s, err := sys.StartSidecar(sidecarBinaryPath(), sys.SidecarOptions{
+		OnCrash: func(error) { w.Cancel() },
+	}); err != nil {
+		log.Printf("[aether] could not start aether-sys (%v) — continuing "+
+			"without application launching.", err)
+	} else {
+		side = s
+		sys.UseSidecar(side)
+		defer side.Stop()
+	}
+
 	announce()
 
 	// The kill-switch hotkey is the backend's, not the frontend's: it has to
@@ -126,9 +149,15 @@ func main() {
 	log.Print("[aether] stdin closed — backend exiting")
 }
 
-// sidecarBinaryPath finds aether-sys next to this binary, falling back to the
-// dev build location so `go run` and `air` find it without a packaging step.
+// sidecarBinaryPath finds aether-sys: an explicit AETHER_SYS_BIN override
+// first (development wants to point at a binary built somewhere other than
+// the default dev location), then next to this binary, then the dev build
+// location so `go run` and `air` find it without a packaging step.
 func sidecarBinaryPath() string {
+	if path := os.Getenv("AETHER_SYS_BIN"); path != "" {
+		return path
+	}
+
 	name := "aether-sys"
 	if runtime.GOOS == "windows" {
 		name += ".exe"

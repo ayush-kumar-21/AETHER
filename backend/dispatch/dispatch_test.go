@@ -241,7 +241,7 @@ func TestReferenceBlocksDescribeOnlyWhatCanBeDone(t *testing.T) {
 	if !strings.Contains(HotkeyReference, config.KillHotkey) {
 		t.Error("hotkey reference must name the emergency stop so a model avoids it")
 	}
-	if !strings.Contains(LaunchReference, "OPENING APPS AND PAGES") {
+	if !strings.Contains(LaunchReference(), "OPENING APPS AND PAGES") {
 		t.Error("launch reference lost its heading")
 	}
 }
