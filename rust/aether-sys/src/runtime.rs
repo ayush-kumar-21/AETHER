@@ -1,33 +1,42 @@
 //! Socket binding, the readiness handshake, and graceful shutdown.
+//!
+//! Unix: a Unix domain socket file, restricted to the owner. Windows: a named
+//! pipe (`--socket` is then a pipe name, e.g. `\\.\pipe\aether-sys`) — tokio
+//! does not expose `AF_UNIX` on Windows even though the OS has supported it
+//! since build 17063, so `tokio::net::UnixListener` is unix-only. A named
+//! pipe gives the same "unreachable off the machine, ACL'd to the user"
+//! property a Unix socket does, which a loopback TCP port would not.
 
 use std::future::Future;
 use std::path::Path;
 
-use tokio::net::UnixListener;
-use tokio_stream::wrappers::UnixListenerStream;
-use tonic::transport::Server;
-
-use crate::health::HealthService;
-use crate::proto::health_server::HealthServer;
-
-/// Bind the socket, print `ready`, and serve until `shutdown` resolves.
-///
-/// A Unix domain socket on all three platforms — Windows has supported AF_UNIX
-/// since build 17063. Unlike a loopback TCP port, nothing else on the machine
-/// can connect to it.
+#[cfg(unix)]
 pub async fn serve(
     socket: &Path,
     shutdown: impl Future<Output = ()> + Send + 'static,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    use tokio::net::UnixListener;
+    use tokio_stream::wrappers::UnixListenerStream;
+    use tonic::transport::Server;
+
+    use crate::health::HealthService;
+    use crate::proto::health_server::HealthServer;
+
     // A crash leaves the socket file behind and bind() would then fail with
     // "address already in use" on a socket nothing is listening to. Removing it
     // is what makes a restart after a crash work.
     if socket.exists() {
         std::fs::remove_file(socket)?;
     }
+    // Only restrict a directory this process created. `--socket`'s parent may
+    // already exist and belong to the caller (`$HOME`, `/tmp`, a shared
+    // runtime dir) — chmod'ing it to 0700 would either mutate a path we don't
+    // own or fail outright (EPERM on `/tmp`).
     if let Some(parent) = socket.parent() {
-        std::fs::create_dir_all(parent)?;
-        restrict(parent)?;
+        if !parent.exists() {
+            std::fs::create_dir_all(parent)?;
+            restrict(parent)?;
+        }
     }
 
     let listener = UnixListener::bind(socket)?;
@@ -55,9 +64,108 @@ fn restrict(path: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode))
 }
 
-#[cfg(not(unix))]
-fn restrict(_: &Path) -> std::io::Result<()> {
-    // Windows has no mode bits. The socket sits under the per-user runtime
-    // directory, whose ACL already excludes other users.
+#[cfg(windows)]
+pub async fn serve(
+    pipe_name: &Path,
+    shutdown: impl Future<Output = ()> + Send + 'static,
+) -> Result<(), Box<dyn std::error::Error>> {
+    use tokio::net::windows::named_pipe::ServerOptions;
+    use tokio::sync::mpsc;
+    use tokio_stream::wrappers::ReceiverStream;
+    use tonic::transport::Server;
+
+    use crate::health::HealthService;
+    use crate::proto::health_server::HealthServer;
+
+    // A named pipe is not a filesystem path: there is no stale file to remove
+    // and no mode bits to restrict. The per-user runtime directory a real
+    // pipe name lives under is already ACL'd to the user.
+    let name = pipe_name.to_string_lossy().into_owned();
+    let mut listener = ServerOptions::new()
+        .first_pipe_instance(true)
+        .create(&name)?;
+
+    println!("ready");
+    use std::io::Write;
+    std::io::stdout().flush()?;
+
+    // Windows requires a fresh pipe instance to be created before each
+    // `connect()`, unlike a socket listener that keeps accepting on the same
+    // handle — so the accept loop runs on its own task and hands connections
+    // off through a channel tonic can treat as an ordinary incoming stream.
+    let (tx, rx) = mpsc::channel(4);
+    tokio::spawn(async move {
+        loop {
+            if listener.connect().await.is_err() {
+                break;
+            }
+            let next = match ServerOptions::new().create(&name) {
+                Ok(next) => next,
+                Err(_) => break,
+            };
+            let connected = std::mem::replace(&mut listener, next);
+            if tx
+                .send(Ok::<_, std::io::Error>(PipeConn(connected)))
+                .await
+                .is_err()
+            {
+                break;
+            }
+        }
+    });
+
+    Server::builder()
+        .add_service(HealthServer::new(HealthService))
+        .serve_with_incoming_shutdown(ReceiverStream::new(rx), shutdown)
+        .await?;
+
     Ok(())
+}
+
+/// Wraps `NamedPipeServer` so it can implement tonic's `Connected` trait,
+/// which the orphan rules block implementing directly on a foreign type.
+#[cfg(windows)]
+struct PipeConn(tokio::net::windows::named_pipe::NamedPipeServer);
+
+#[cfg(windows)]
+impl tokio::io::AsyncRead for PipeConn {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_read(cx, buf)
+    }
+}
+
+#[cfg(windows)]
+impl tokio::io::AsyncWrite for PipeConn {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.get_mut().0).poll_shutdown(cx)
+    }
+}
+
+#[cfg(windows)]
+impl tonic::transport::server::Connected for PipeConn {
+    type ConnectInfo = ();
+
+    fn connect_info(&self) -> Self::ConnectInfo {}
 }

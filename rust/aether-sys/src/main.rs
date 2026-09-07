@@ -28,12 +28,23 @@ async fn main() -> ExitCode {
         }
     };
 
+    // Registered here, before `serve` is called, so a failure to install the
+    // handler is reported before `ready` is printed rather than panicking
+    // from inside the shutdown future the first time it's polled — the exact
+    // "died on launch" state the ready handshake exists to let Go detect.
+    #[cfg(unix)]
+    let mut term = match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        Ok(term) => term,
+        Err(err) => {
+            eprintln!("aether-sys: install SIGTERM handler: {err}");
+            return ExitCode::FAILURE;
+        }
+    };
+
     // SIGTERM is the orchestrator asking politely; Ctrl-C is a developer.
-    let shutdown = async {
+    let shutdown = async move {
         #[cfg(unix)]
         {
-            use tokio::signal::unix::{signal, SignalKind};
-            let mut term = signal(SignalKind::terminate()).expect("install SIGTERM handler");
             tokio::select! {
                 _ = term.recv() => {}
                 _ = tokio::signal::ctrl_c() => {}
