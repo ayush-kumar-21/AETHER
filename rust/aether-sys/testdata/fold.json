@@ -1,0 +1,108 @@
+{
+  "cases": [
+    {
+      "input": "",
+      "folded": ""
+    },
+    {
+      "input": " ",
+      "folded": ""
+    },
+    {
+      "input": "Safari",
+      "folded": "safari"
+    },
+    {
+      "input": "Google Chrome",
+      "folded": "googlechrome"
+    },
+    {
+      "input": "Visual Studio Code",
+      "folded": "visualstudiocode"
+    },
+    {
+      "input": "IntelliJ IDEA",
+      "folded": "intellijidea"
+    },
+    {
+      "input": "1Password 7",
+      "folded": "1password7"
+    },
+    {
+      "input": "Adobe Photoshop 2024",
+      "folded": "adobephotoshop2024"
+    },
+    {
+      "input": "Café",
+      "folded": "cafe"
+    },
+    {
+      "input": "Café",
+      "folded": "café"
+    },
+    {
+      "input": "İstanbul",
+      "folded": "istanbul"
+    },
+    {
+      "input": "ıstanbul",
+      "folded": "ıstanbul"
+    },
+    {
+      "input": "Στο",
+      "folded": "στο"
+    },
+    {
+      "input": "ς",
+      "folded": "ς"
+    },
+    {
+      "input": "ß",
+      "folded": "ß"
+    },
+    {
+      "input": "ẞ",
+      "folded": "ß"
+    },
+    {
+      "input": "١٢٣",
+      "folded": "١٢٣"
+    },
+    {
+      "input": "①",
+      "folded": ""
+    },
+    {
+      "input": "Ⅰ",
+      "folded": ""
+    },
+    {
+      "input": "日本語",
+      "folded": "日本語"
+    },
+    {
+      "input": "微信",
+      "folded": "微信"
+    },
+    {
+      "input": "😀",
+      "folded": ""
+    },
+    {
+      "input": "App — Name",
+      "folded": "appname"
+    },
+    {
+      "input": "a.b-c_d",
+      "folded": "abcd"
+    },
+    {
+      "input": "   Spaced   Out   ",
+      "folded": "spacedout"
+    },
+    {
+      "input": "MiXeD CaSe 123",
+      "folded": "mixedcase123"
+    }
+  ]
+}

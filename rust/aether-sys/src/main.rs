@@ -1,3 +1,5 @@
+pub mod fold;
+
 pub mod proto {
     tonic::include_proto!("aether.sys.v1");
 }
