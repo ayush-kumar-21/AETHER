@@ -212,3 +212,37 @@ func TestStopRacingACrashRestartLeavesNoOrphan(t *testing.T) {
 		t.Errorf("orphaned aether-sys process(es) survived Stop:\n%s", pids)
 	}
 }
+
+// TestAFailedScanIsNotCachedForever covers the startup race: something calls
+// InstalledApps() before UseSidecar has ever been called (or before the
+// sidecar has finished coming up), scanInstalled comes back empty, and that
+// must not poison the index for the rest of the process's life. Once a
+// sidecar is available, the very next InstalledApps() call must see it —
+// nobody should have to remember to call RefreshApps by hand.
+func TestAFailedScanIsNotCachedForever(t *testing.T) {
+	defer UseSidecar(nil)
+
+	// No sidecar installed yet: the scan fails, and InstalledApps must reflect
+	// that honestly rather than latching an empty result in.
+	UseSidecar(nil)
+	if got := InstalledApps(); len(got) != 0 {
+		t.Fatalf("InstalledApps() with no sidecar = %v, want empty", got)
+	}
+
+	// The sidecar comes up (the race resolves) — no RefreshApps call here,
+	// only a second InstalledApps().
+	side, err := StartSidecar(buildFake(t), SidecarOptions{})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	defer side.Stop()
+	UseSidecar(side)
+
+	got := InstalledApps()
+	if len(got) == 0 {
+		t.Fatal("InstalledApps() still empty after the sidecar came up; the earlier failure was cached")
+	}
+	if _, ok := got[Fold("Safari")]; !ok {
+		t.Errorf("InstalledApps() = %v, want it to include Safari from the fake", got)
+	}
+}

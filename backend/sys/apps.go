@@ -84,9 +84,8 @@ func Fold(name string) string {
 }
 
 var (
-	indexOnce sync.Once
-	indexMu   sync.RWMutex
-	appIndex  map[string]string
+	indexMu  sync.RWMutex
+	appIndex map[string]string
 
 	// pathMu/appPaths hold the opaque launch handle for each folded name,
 	// alongside appIndex. Go never parses these; it only hands them back to
@@ -172,20 +171,29 @@ func launchPathFor(displayName string) string {
 }
 
 // InstalledApps returns the application index, scanned once and reused.
+//
+// An empty result is not cached: the sidecar may simply not be up yet (the
+// startup race), and every desktop has at least one real application, so a
+// scan that came back empty is treated as "not yet succeeded" rather than as
+// the answer. That keeps a transient sidecar failure from permanently
+// emptying the index for the rest of the process's life — the next caller
+// retries instead of inheriting a poisoned cache.
 func InstalledApps() map[string]string {
-	indexOnce.Do(func() {
-		indexMu.Lock()
-		appIndex = scanInstalled()
-		indexMu.Unlock()
-	})
 	indexMu.RLock()
-	defer indexMu.RUnlock()
-	return appIndex
+	cached := appIndex
+	indexMu.RUnlock()
+	if len(cached) > 0 {
+		return cached
+	}
+	fresh := scanInstalled()
+	indexMu.Lock()
+	appIndex = fresh
+	indexMu.Unlock()
+	return fresh
 }
 
 // RefreshApps rescans, for an application installed since startup.
 func RefreshApps() {
-	indexOnce.Do(func() {})
 	fresh := scanInstalled()
 	indexMu.Lock()
 	appIndex = fresh
