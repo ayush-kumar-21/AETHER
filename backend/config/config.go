@@ -210,6 +210,26 @@ const (
 	MemoryTurnHistory   = 200 // turns retained on disk before pruning
 )
 
+// Sidecar supervision.
+//
+// The OS layer runs as a child process so a fault in unsafe FFI — which is
+// what that code is — cannot take the orchestrator, the memory store and an
+// in-flight plan down with it.
+const (
+	// SidecarStartTimeout bounds the wait for the child's `ready` line. Long
+	// enough for a cold start on a loaded machine, short enough that a broken
+	// install is reported rather than hung on.
+	SidecarStartTimeout = 10 * time.Second
+
+	// SidecarRestartBackoff spaces restart attempts.
+	SidecarRestartBackoff = 250 * time.Millisecond
+
+	// SidecarMaxRestarts is where the supervisor stops trying. A sidecar that
+	// dies on every start is a broken installation, not a transient fault, and
+	// retrying forever hides that from the user.
+	SidecarMaxRestarts = 5
+)
+
 // KillHotkey is the OS failsafe.
 //
 // "K" rather than "Q". The listener observes the hotkey but cannot swallow it,

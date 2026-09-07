@@ -5,6 +5,7 @@ go 1.26
 toolchain go1.26.6
 
 require (
+	github.com/Microsoft/go-winio v0.6.2
 	github.com/ledongthuc/pdf v0.0.0-20250511090121-5959a4027728
 	google.golang.org/grpc v1.83.2
 	google.golang.org/protobuf v1.36.12

@@ -46,9 +46,19 @@ type ScriptError struct {
 
 func (e *ScriptError) Error() string { return e.Message }
 
-// Denied reports whether err is a permission refusal rather than a script
-// fault.
+// Denied reports whether err is the operating system refusing on permissions,
+// rather than a genuine failure. The distinction is what turns a refusal into
+// a message naming the setting to open.
+//
+// Two sources now: AppleScript's own error text, and a PERMISSION_DENIED
+// status from the sidecar. Both mean the same thing to a caller.
 func Denied(err error) bool {
+	if err == nil {
+		return false
+	}
+	if deniedByStatus(err) {
+		return true
+	}
 	var se *ScriptError
 	return errors.As(err, &se) && se.Denied
 }
