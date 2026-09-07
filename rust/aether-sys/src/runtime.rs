@@ -19,7 +19,9 @@ pub async fn serve(
     use tokio_stream::wrappers::UnixListenerStream;
     use tonic::transport::Server;
 
+    use crate::apps_service::AppsService;
     use crate::health::HealthService;
+    use crate::proto::apps_server::AppsServer;
     use crate::proto::health_server::HealthServer;
 
     // A crash leaves the socket file behind and bind() would then fail with
@@ -50,6 +52,7 @@ pub async fn serve(
 
     Server::builder()
         .add_service(HealthServer::new(HealthService))
+        .add_service(AppsServer::new(AppsService::new()))
         .serve_with_incoming_shutdown(UnixListenerStream::new(listener), shutdown)
         .await?;
 
@@ -74,7 +77,9 @@ pub async fn serve(
     use tokio_stream::wrappers::ReceiverStream;
     use tonic::transport::Server;
 
+    use crate::apps_service::AppsService;
     use crate::health::HealthService;
+    use crate::proto::apps_server::AppsServer;
     use crate::proto::health_server::HealthServer;
 
     // A named pipe is not a filesystem path: there is no stale file to remove
@@ -116,6 +121,7 @@ pub async fn serve(
 
     Server::builder()
         .add_service(HealthServer::new(HealthService))
+        .add_service(AppsServer::new(AppsService::new()))
         .serve_with_incoming_shutdown(ReceiverStream::new(rx), shutdown)
         .await?;
 
