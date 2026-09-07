@@ -64,17 +64,32 @@ func TestResolutionIsStableAcrossRuns(t *testing.T) {
 func TestFrontmostIsCheapEnoughToPoll(t *testing.T) {
 	// The property the native binding exists for. The osascript version this
 	// replaces took ~143ms, so a generous ceiling still catches a regression
-	// back to shelling out.
+	// back to shelling out. FrontmostApp is now a gRPC call to the sidecar, so
+	// this needs a sidecar running to measure anything at all: with none
+	// installed, client() errors and FrontmostApp returns "" immediately,
+	// which would make the loop below pass by doing nothing. Skipping is the
+	// honest outcome; a silent pass would guard nothing.
 	if testing.Short() {
 		t.Skip("timing test")
 	}
+	side, err := StartSidecar(sidecarBinary(t), SidecarOptions{})
+	if err != nil {
+		t.Skipf("sidecar unavailable: %v", err)
+	}
+	defer side.Stop()
+	UseSidecar(side)
+	defer UseSidecar(nil)
+
 	const n = 50
 	start := nowFunc()
 	for i := 0; i < n; i++ {
 		_ = FrontmostApp()
 	}
 	per := nowFunc().Sub(start) / n
-	if per > millis(5) {
+	// A local socket round trip should land in the low single-digit
+	// milliseconds; 20ms is generous headroom while still catching a
+	// regression to the ~143ms osascript path this test was written to guard.
+	if per > millis(20) {
 		t.Errorf("FrontmostApp took %v per call; osascript took ~143ms, so this looks like a subprocess again", per)
 	}
 }

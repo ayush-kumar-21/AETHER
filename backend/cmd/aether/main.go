@@ -19,6 +19,8 @@ import (
 	"encoding/json"
 	"log"
 	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 
@@ -69,6 +71,19 @@ func main() {
 		sys.PurgeStaleCaptures(dir)
 	}
 
+	// The sidecar is where every OS call now lands — launching applications,
+	// reading the frontmost app. Same posture as memory and the shortcut
+	// database below: a failure here is logged and the backend continues,
+	// matching how the kill switch already degrades when Accessibility is
+	// denied, rather than refusing to boot over a machine missing the binary.
+	if side, err := sys.StartSidecar(sidecarBinaryPath(), sys.SidecarOptions{}); err != nil {
+		log.Printf("[aether] could not start aether-sys (%v) — continuing "+
+			"without application launching.", err)
+	} else {
+		sys.UseSidecar(side)
+		defer side.Stop()
+	}
+
 	store, err := memory.Open("")
 	if err != nil {
 		// Not fatal. Memory is what makes Aether feel continuous, but a task
@@ -109,6 +124,26 @@ func main() {
 	log.Print("[aether] backend ready — waiting for commands on stdin")
 	serve(w)
 	log.Print("[aether] stdin closed — backend exiting")
+}
+
+// sidecarBinaryPath finds aether-sys next to this binary, falling back to the
+// dev build location so `go run` and `air` find it without a packaging step.
+func sidecarBinaryPath() string {
+	name := "aether-sys"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if exe, err := os.Executable(); err == nil {
+		if candidate := filepath.Join(filepath.Dir(exe), name); fileExists(candidate) {
+			return candidate
+		}
+	}
+	return filepath.Join("..", "..", "rust", "target", "debug", name)
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }
 
 // serve reads commands until stdin closes.

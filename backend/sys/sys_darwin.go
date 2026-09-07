@@ -38,17 +38,6 @@ func goStringFree(s *C.char) string {
 	return C.GoString(s)
 }
 
-// FrontmostApp returns the localized name of the frontmost application, or ""
-// when there is none.
-//
-// Empty is a real answer rather than only an error: during a Space switch, or
-// while the login window is up, there genuinely is no frontmost application.
-// Callers treat empty as "no match" instead of retrying, because a retry would
-// spin the whole timeout waiting for a state that will not change on its own.
-func FrontmostApp() string {
-	return goStringFree(C.aether_frontmost_app())
-}
-
 // RunningApps names every application currently running with a visible
 // interface.
 //

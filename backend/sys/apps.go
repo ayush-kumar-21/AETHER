@@ -1,15 +1,21 @@
 package sys
 
 import (
-	"fmt"
+	"context"
+	"errors"
+	"log"
 	"os/exec"
-	"path/filepath"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"time"
 	"unicode"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	"github.com/azuredrive/aether/backend/config"
+	"github.com/azuredrive/aether/backend/sys/pb"
 )
 
 // Launching applications without simulating a human.
@@ -20,17 +26,10 @@ import (
 // began with one of them died on step one, with LaunchServices correctly
 // reporting that no such application existed. That was the single biggest
 // automation bug in the Python backend, and [ResolveApp] is the fix.
-
-// appDirs is where LaunchServices keeps applications, in the order a name
-// should win.
-var appDirs = []string{
-	"/Applications",
-	"/Applications/Utilities",
-	"/System/Applications",
-	"/System/Applications/Utilities",
-	// Finder lives here and nowhere else, and "open finder" is not exotic.
-	"/System/Library/CoreServices",
-}
+//
+// The index itself, and the actual launch, now come from the Rust sidecar
+// rather than a local glob and `open -a`; only the resolution logic below
+// (Fold, ResolveIn, ResolveApp) stays in Go.
 
 // aliases are spoken names no amount of substring matching will reach.
 //
@@ -69,18 +68,9 @@ func canLaunchNatively() bool {
 // LaunchTimeout is how long to wait for a launched app to reach the front.
 //
 // A running app comes forward in well under 100 ms; a cold Xcode can take ten
-// seconds. One constant cannot serve both, which is why this is a deadline for
-// polling rather than a sleep.
+// seconds. One constant cannot serve both. It is sent to the sidecar on every
+// call rather than held there, so timeout policy stays in Go.
 const LaunchTimeout = 12 * time.Second
-
-// pollInterval is the gap between frontmost checks while waiting.
-//
-// The Python original used 250 ms, and had to: each check spawned `osascript`
-// and cost ~143 ms, so polling faster would have spent more time asking than
-// waiting. Natively a check is ~0.0003 ms, which inverts the tradeoff — this
-// is now pure latency between an app being ready and the plan noticing. 15 ms
-// is about one display frame.
-const pollInterval = 15 * time.Millisecond
 
 // Fold reduces a name to lowercase alphanumerics for comparison.
 func Fold(name string) string {
@@ -97,26 +87,88 @@ var (
 	indexOnce sync.Once
 	indexMu   sync.RWMutex
 	appIndex  map[string]string
+
+	// pathMu/appPaths hold the opaque launch handle for each folded name,
+	// alongside appIndex. Go never parses these; it only hands them back to
+	// the sidecar so a launch does not have to resolve the name a second time.
+	pathMu   sync.RWMutex
+	appPaths map[string]string
 )
 
+var (
+	sidecarMu sync.RWMutex
+	sidecar   *Sidecar
+)
+
+// UseSidecar installs the running sidecar. Until it is called, the launch
+// functions report that the OS layer is unavailable rather than falling back to
+// a half-working path — a silent degradation here would look like an
+// application that simply ignores instructions.
+func UseSidecar(s *Sidecar) {
+	sidecarMu.Lock()
+	sidecar = s
+	sidecarMu.Unlock()
+}
+
+func client() (pb.AppsClient, error) {
+	sidecarMu.RLock()
+	defer sidecarMu.RUnlock()
+	if sidecar == nil {
+		return nil, errors.New("the OS layer is not running")
+	}
+	return sidecar.Apps(), nil
+}
+
+// scanInstalled asks the sidecar for the index.
+//
+// The map is still folded-name to display-name, because ResolveIn and the
+// tests that pin "code" to the editor rather than Xcode read it that way. Only
+// the source of the entries changed.
 func scanInstalled() map[string]string {
-	found := make(map[string]string)
-	for _, dir := range appDirs {
-		entries, err := filepath.Glob(filepath.Join(dir, "*.app"))
-		if err != nil {
+	apps, err := client()
+	if err != nil {
+		log.Printf("[aether] application index unavailable: %v", err)
+		return map[string]string{}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), config.SidecarStartTimeout)
+	defer cancel()
+
+	list, err := apps.ListInstalled(ctx, &pb.Empty{})
+	if err != nil {
+		log.Printf("[aether] listing installed applications: %v", err)
+		return map[string]string{}
+	}
+
+	found := make(map[string]string, len(list.GetApps()))
+	launchPaths := make(map[string]string, len(list.GetApps()))
+	for _, app := range list.GetApps() {
+		key := Fold(app.GetDisplayName())
+		if key == "" {
 			continue
 		}
-		sort.Strings(entries)
-		for _, path := range entries {
-			real := strings.TrimSuffix(filepath.Base(path), ".app")
-			// First writer wins, so /Applications beats a later directory for a
-			// name installed in both.
-			if _, seen := found[Fold(real)]; !seen {
-				found[Fold(real)] = real
-			}
+		// First writer wins, matching the sidecar's own ordering.
+		if _, seen := found[key]; seen {
+			continue
 		}
+		found[key] = app.GetDisplayName()
+		launchPaths[key] = app.GetLaunchPath()
 	}
+
+	pathMu.Lock()
+	appPaths = launchPaths
+	pathMu.Unlock()
 	return found
+}
+
+// launchPathFor returns the opaque platform handle for a resolved name.
+//
+// Go never parses it — it is an .app bundle on macOS, a .desktop id on Linux
+// and a shortcut path on Windows — it only hands it back to the sidecar so the
+// launch does not have to resolve the name a second time.
+func launchPathFor(displayName string) string {
+	pathMu.RLock()
+	defer pathMu.RUnlock()
+	return appPaths[Fold(displayName)]
 }
 
 // InstalledApps returns the application index, scanned once and reused.
@@ -219,15 +271,25 @@ func FrontmostMatches(name string) bool {
 // This is the post-condition for a launch: without it the next step types into
 // whatever is still in front, which is the most common way a plan goes wrong
 // after step one.
+//
+// One call rather than a poll loop — the deadline lives in the sidecar, which
+// polls locally where a frontmost check costs fractions of a millisecond.
 func WaitUntilFrontmost(name string, timeout time.Duration) bool {
-	deadline := time.Now().Add(timeout)
-	for time.Now().Before(deadline) {
-		if FrontmostMatches(name) {
-			return true
-		}
-		time.Sleep(pollInterval)
+	apps, err := client()
+	if err != nil {
+		return false
 	}
-	return FrontmostMatches(name)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout+2*time.Second)
+	defer cancel()
+
+	result, err := apps.WaitFrontmost(ctx, &pb.WaitRequest{
+		FoldedName: Fold(name),
+		TimeoutMs:  timeout.Milliseconds(),
+	})
+	if err != nil {
+		return false
+	}
+	return result.GetMatched()
 }
 
 // Launch brings name to the front, starting it if necessary.
@@ -244,22 +306,29 @@ func Launch(name string) (bool, string) {
 		target = real
 	}
 
-	out, err := exec.Command("/usr/bin/open", "-a", target).CombinedOutput()
+	apps, err := client()
 	if err != nil {
-		reason := strings.TrimSpace(string(out))
-		if reason == "" {
-			reason = "no application by that name"
-		}
-		return false, reason
+		return false, "the OS layer is not running"
 	}
 
-	if WaitUntilFrontmost(target, LaunchTimeout) {
-		return true, fmt.Sprintf("%s is now in front", target)
+	// The wait runs server-side. Polled across the socket at the 15 ms interval
+	// this used to use, it would be sixty-six round trips a second.
+	ctx, cancel := context.WithTimeout(context.Background(), LaunchTimeout+2*time.Second)
+	defer cancel()
+
+	result, err := apps.Launch(ctx, &pb.LaunchRequest{
+		LaunchPath:  launchPathFor(target),
+		DisplayName: target,
+		FoldedName:  Fold(target),
+		WaitMs:      LaunchTimeout.Milliseconds(),
+	})
+	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			return false, "no application by that name"
+		}
+		return false, err.Error()
 	}
-	// Launched but never came forward: a modal on another app can hold focus,
-	// and so can a very slow cold start. Reported rather than assumed, because
-	// the caller's next step is about to type somewhere.
-	return false, fmt.Sprintf("%s was launched but did not come to the front", target)
+	return result.GetOk(), result.GetDetail()
 }
 
 // OpenURL opens url in the default browser, or in a named one.
@@ -268,25 +337,53 @@ func Launch(name string) (bool, string) {
 // steps whose failure mode is a search query typed into a page rather than
 // into the address bar.
 func OpenURL(url, browser string) (bool, string) {
-	args := []string{}
+	apps, err := client()
+	if err != nil {
+		return false, "the OS layer is not running"
+	}
+
+	browserPath := ""
 	if browser != "" {
 		target := browser
 		if real, ok := ResolveApp(browser); ok {
 			target = real
 		}
-		args = append(args, "-a", target)
+		browserPath = launchPathFor(target)
 	}
-	args = append(args, url)
 
-	out, err := exec.Command("/usr/bin/open", args...).CombinedOutput()
+	ctx, cancel := context.WithTimeout(context.Background(), LaunchTimeout+2*time.Second)
+	defer cancel()
+
+	result, err := apps.OpenURL(ctx, &pb.OpenURLRequest{
+		Url:               url,
+		BrowserLaunchPath: browserPath,
+	})
 	if err != nil {
-		reason := strings.TrimSpace(string(out))
-		if reason == "" {
-			reason = "the URL could not be opened"
-		}
-		return false, reason
+		return false, err.Error()
 	}
-	return true, "opened " + url
+	return result.GetOk(), result.GetDetail()
+}
+
+// FrontmostApp returns the localized name of the frontmost application, or ""
+// when there is none, or when the sidecar is unavailable.
+//
+// Empty is a real answer rather than only an error: during a Space switch, or
+// while the login window is up, there genuinely is no frontmost application.
+// Callers treat empty as "no match" instead of retrying, because a retry would
+// spin the whole timeout waiting for a state that will not change on its own.
+func FrontmostApp() string {
+	apps, err := client()
+	if err != nil {
+		return ""
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), config.SidecarStartTimeout)
+	defer cancel()
+
+	front, err := apps.Frontmost(ctx, &pb.Empty{})
+	if err != nil {
+		return ""
+	}
+	return front.GetDisplayName()
 }
 
 // Indirected for the timing test, and to keep that test honest about what it
