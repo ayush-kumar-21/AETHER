@@ -171,8 +171,8 @@ func (d *Dispatcher) launch(a Action) string {
 		return "Failed to launch: no application name was given."
 	}
 	if !sys.CanLaunchNatively() {
-		return fmt.Sprintf("Action failed: could not open %s — native app "+
-			"launching is macOS-only (this is %s).", name, config.Platform)
+		return fmt.Sprintf("Action failed: could not open %s — the OS layer "+
+			"is not running.", name)
 	}
 	ok, detail := sys.Launch(name)
 	if !ok {
@@ -189,8 +189,8 @@ func (d *Dispatcher) openURL(a Action) string {
 		return "Failed to open URL: no address was given."
 	}
 	if !sys.CanLaunchNatively() {
-		return fmt.Sprintf("Action failed: could not open %s — native URL "+
-			"opening is macOS-only (this is %s).", url, config.Platform)
+		return fmt.Sprintf("Action failed: could not open %s — the OS layer "+
+			"is not running.", url)
 	}
 
 	// A bare "github.com" is what a model usually produces, and LaunchServices

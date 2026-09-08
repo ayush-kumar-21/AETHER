@@ -1,11 +1,53 @@
 package planner
 
 import (
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/azuredrive/aether/backend/sys"
 )
+
+// TestMain registers a fake sidecar for the whole package so
+// sys.CanLaunchNatively() reports true and nativeOnly's tests actually run,
+// instead of silently skipping. The gate used to be a platform check and is
+// now "is a sidecar registered" — nothing here ever registered one, so every
+// nativeOnly test quietly stopped running. The fake speaks the real gRPC
+// contract sys's own supervision tests use; these tests only need
+// CanLaunchNatively() to be true, never a real Launch call, so starting it is
+// enough.
+func TestMain(m *testing.M) {
+	dir, err := os.MkdirTemp("", "aether-planner-fakesidecar")
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "planner: %v\n", err)
+		os.Exit(1)
+	}
+
+	bin := filepath.Join(dir, "fakesidecar")
+	build := exec.Command("go", "build", "-o", bin, "../sys/internal/fakesidecar")
+	if out, err := build.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "planner: build fake sidecar: %v\n%s\n", err, out)
+		os.RemoveAll(dir)
+		os.Exit(1)
+	}
+
+	side, err := sys.StartSidecar(bin, sys.SidecarOptions{})
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "planner: start fake sidecar: %v\n", err)
+		os.RemoveAll(dir)
+		os.Exit(1)
+	}
+	sys.UseSidecar(side)
+
+	code := m.Run()
+
+	side.Stop()
+	os.RemoveAll(dir)
+	os.Exit(code)
+}
 
 // A fixed application index. Asserting against whatever happens to be installed
 // on the machine running the suite would make these pass or fail by accident.
