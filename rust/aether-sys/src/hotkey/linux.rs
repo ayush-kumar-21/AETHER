@@ -6,28 +6,46 @@
 //! XGrabKey's grab is *passive* — it only activates on a future key-down
 //! transition, it does not observe a key that is already held — unlike
 //! CGEventTap or WH_KEYBOARD_LL, both stateless global observers of every
-//! keyboard event regardless of when they started watching. That difference
-//! drives the two fixes below:
+//! keyboard event regardless of when they started watching. Three fixes
+//! follow from that, plus one from X's default autorepeat behavior:
 //!
-//! - wait_for_release must not open a *fresh* grab: by the time it would run,
-//!   the key is already physically held (wait_for_press just confirmed it),
-//!   and a passive grab established mid-hold never activates, so it would
-//!   never see the eventual KeyRelease — every call would either run to
-//!   max_duration (autorepeat off) or, worse, activate on the next autorepeat
-//!   press and immediately "see" that repeat's release, truncating every
-//!   recording to one key-repeat interval (autorepeat on, X's default).
-//!   Fix: wait_for_press leaves its connection and grab active in SESSION
-//!   instead of ungrabbing, and wait_for_release inherits it — one grab
-//!   spanning the whole press+release pair, established while the key was
-//!   still up, exactly when a passive grab is able to activate.
-//! - The grab itself is established with ModMask::ANY rather than the exact
-//!   modifier mask: an *exact*-mask passive grab requires CapsLock (Lock) and
-//!   NumLock (Mod2) to be off, since X11 treats them as just more modifier
-//!   bits that have to match exactly — with either lock active the grab
-//!   would simply never fire, silently. Grabbing ANY and filtering in
-//!   software (relevant_state_matches, masking off Lock/Mod2/Mod3/Mod5 and
-//!   the mouse-button bits KeyButMask also carries) covers every lock-key
-//!   combination without registering 4-8 separate grabs.
+//! 1. wait_for_release must not open a *fresh* grab: by the time it would
+//!    run, the key is already physically held (wait_for_press just confirmed
+//!    it), and a passive grab established mid-hold never activates, so it
+//!    would never see the eventual KeyRelease. Fix: wait_for_press leaves
+//!    its connection and grab active in SESSION instead of ungrabbing, and
+//!    wait_for_release inherits it — one grab spanning the whole
+//!    press+release pair, established while the key was still up, exactly
+//!    when a passive grab is able to activate.
+//! 2. That persistence cuts the other way if wait_for_release is never
+//!    called for a session (a cancelled RPC, a caller bug): SESSION would
+//!    hold a live grab forever, and every later wait_for_press's own
+//!    grab_key would hit BadAccess against that stale grab — permanently,
+//!    for the rest of the process's life. Fix: wait_for_press drops and
+//!    ungrabs whatever is already sitting in SESSION *before* calling
+//!    setup() — a fresh press always starts from a clean slate.
+//! 3. The grab has to ignore lock modifiers (CapsLock/Lock, NumLock/Mod2,
+//!    ScrollLock/Mod5) — X11 passive grabs require an *exact* modifier
+//!    match, so with any of them on, an exact-mask grab for e.g. ctrl+shift
+//!    would simply never fire, silently. The tempting fix is
+//!    ModMask::ANY — but a passive grab redirects the matching key to the
+//!    grabbing client *instead of* the focused window, and ANY would
+//!    redirect the chord's bare key in *every* modifier state, for the
+//!    entire time wait_for_press is blocked (voice's idle state, i.e.
+//!    almost always) — for ctrl+shift+v, plain "v" becomes untypable
+//!    system-wide. Fix: grab the explicit combinations of the base mask
+//!    with each subset of {Lock, Mod2, Mod5} (8 grabs), keeping
+//!    relevant_state_matches as a defense-in-depth event-time filter.
+//! 4. X's default (non-detectable) autorepeat sends a KeyRelease
+//!    immediately followed by a KeyPress with the same keycode and
+//!    timestamp on every repeat tick (~500ms by default) — with one grab
+//!    now spanning the whole hold, wait_for_release would match that first
+//!    repeat's KeyRelease and end the recording almost immediately. Fix:
+//!    enable XKB's detectable autorepeat once per connection
+//!    (enable_detectable_autorepeat) — the standard, documented fix every
+//!    other Linux global-hotkey implementation uses; it makes a physically
+//!    held key send exactly one KeyPress and one KeyRelease no matter how
+//!    long it autorepeats.
 //!
 //! wait_for_press requires modifiers on the press edge (a chord is "pressed"
 //! only when all of it is down at once); wait_for_release matches on keycode
@@ -35,13 +53,11 @@
 //! the right key, and requiring the same modifiers still be held at release
 //! time would misfire on the ordinary case of lifting cmd/shift a few ms
 //! before the letter key. Same fix as darwin.rs/windows.rs's release-edge
-//! matching, applied here too since ModMask::ANY makes the *same* mistake
-//! just as reachable on Linux.
+//! matching.
 //!
 //! ponytail: wait_for_release falls back to a fresh grab (the
 //! `session_matches` miss case) when it is called without a preceding
-//! wait_for_press for the same chord, or after that press's grab was
-//! consumed by an unrelated call. That fallback keeps the original
+//! wait_for_press for the same chord. That fallback keeps the original
 //! mid-hold blind spot — it only matters for a caller that skips the
 //! press/release pairing the public API assumes, which nothing in this
 //! codebase does.
@@ -51,6 +67,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use x11rb::connection::Connection;
+use x11rb::protocol::xkb::{self, ConnectionExt as _};
 use x11rb::protocol::xproto::{ConnectionExt, GrabMode, KeyButMask, ModMask};
 use x11rb::protocol::Event;
 use x11rb::rust_connection::RustConnection;
@@ -77,14 +94,39 @@ fn mod_mask(chord: &Chord) -> ModMask {
 /// Compares only the modifier bits mod_mask() ever sets (Shift/Control/Mod1/
 /// Mod4) between a received event's live `state` and the chord's wanted
 /// mask — masking off Lock, NumLock (Mod2), Mod3, Mod5 and the mouse-button
-/// bits KeyButMask also carries, which is what lets a single ModMask::ANY
-/// grab stand in for every lock-key combination.
+/// bits KeyButMask also carries. With grab_key now registering the explicit
+/// lock-combinations instead of ModMask::ANY, the X server already filters
+/// to an exact match before delivery — this stays as a cheap defense-in-
+/// depth check, not the only thing standing between a mismatched event and
+/// a false signal.
 fn relevant_state_matches(event_state: KeyButMask, want: ModMask) -> bool {
     let relevant: u16 =
         (KeyButMask::SHIFT | KeyButMask::CONTROL | KeyButMask::MOD1 | KeyButMask::MOD4).into();
     let event_bits: u16 = event_state.into();
     let want_bits: u16 = want.into();
     (event_bits & relevant) == (want_bits & relevant)
+}
+
+/// CapsLock (Lock), NumLock (Mod2) and ScrollLock (Mod5, on servers that map
+/// it there) are, from X11's point of view, just more modifier bits — a
+/// passive grab for exactly `base` never fires while any of them is on. This
+/// enumerates `base` combined with every subset of the three (2^3 = 8
+/// masks), which is what covers every lock-key combination without grabbing
+/// ModMask::ANY (see the module comment on why ANY is wrong: it also grabs
+/// the bare key with no modifiers, stealing it from every other application
+/// for as long as the grab is held).
+const IGNORED_LOCKS: [ModMask; 3] = [ModMask::LOCK, ModMask::M2, ModMask::M5];
+
+fn grab_combinations(base: ModMask) -> impl Iterator<Item = ModMask> {
+    (0u8..(1 << IGNORED_LOCKS.len())).map(move |bits| {
+        let mut m = base;
+        for (i, lock) in IGNORED_LOCKS.iter().enumerate() {
+            if bits & (1 << i) != 0 {
+                m |= *lock;
+            }
+        }
+        m
+    })
 }
 
 fn connect() -> Result<(RustConnection, usize), HotkeyError> {
@@ -98,6 +140,33 @@ fn connect() -> Result<(RustConnection, usize), HotkeyError> {
         x11rb::connect(None)
             .map_err(|e| HotkeyError::Failed(format!("cannot connect to the X server: {e}")))
     }
+}
+
+/// Enables XKB's detectable autorepeat on `conn` — see the module comment
+/// (fix 4). This is a per-client setting, not persistent server state, so it
+/// has to run once for every new connection setup() makes. Implemented
+/// against the documented XKB protocol (UseExtension version negotiation,
+/// then PerClientFlags with DETECTABLE_AUTO_REPEAT); not confirmed against a
+/// live X session — see the fix report.
+fn enable_detectable_autorepeat(conn: &impl Connection) -> Result<(), HotkeyError> {
+    conn.xkb_use_extension(1, 0)
+        .map_err(|e| HotkeyError::Failed(format!("could not negotiate the XKB extension: {e}")))?
+        .reply()
+        .map_err(|e| HotkeyError::Failed(format!("could not negotiate the XKB extension: {e}")))?;
+
+    const USE_CORE_KBD: u16 = 0x0100; // xkb::ID::USE_CORE_KBD
+    conn.xkb_per_client_flags(
+        USE_CORE_KBD,
+        xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
+        xkb::PerClientFlag::DETECTABLE_AUTO_REPEAT,
+        0u8.into(),
+        0u8.into(),
+        0u8.into(),
+    )
+    .map_err(|e| HotkeyError::Failed(format!("could not enable detectable autorepeat: {e}")))?
+    .reply()
+    .map_err(|e| HotkeyError::Failed(format!("could not enable detectable autorepeat: {e}")))?;
+    Ok(())
 }
 
 /// X11 keysyms for the Latin-1 printable range are their own codepoint
@@ -151,36 +220,54 @@ fn keycode_for_keysym(conn: &impl Connection, keysym: u32) -> Result<u8, HotkeyE
     ))
 }
 
-/// Grabs `keycode` on `root` with every modifier combination at once —
-/// see the module comment on why ModMask::ANY, not the chord's exact mask.
-fn grab_key(conn: &impl Connection, root: u32, keycode: u8) -> Result<(), HotkeyError> {
-    conn.grab_key(
-        true,
-        root,
-        ModMask::ANY,
-        keycode,
-        GrabMode::ASYNC,
-        GrabMode::ASYNC,
-    )
-    .map_err(|e| HotkeyError::Failed(format!("could not grab the hotkey: {e}")))?
-    .check()
-    .map_err(|e| {
-        HotkeyError::Failed(format!(
-            "could not grab the hotkey (already grabbed by another application?): {e}"
-        ))
-    })
+/// Grabs `keycode` on `root` across every lock-modifier combination of
+/// `base` — see the module comment (fix 3) on why explicit combinations,
+/// not ModMask::ANY. Unwinds whatever it already grabbed if a later
+/// combination fails, rather than leaving a partial set in place.
+fn grab_key(
+    conn: &impl Connection,
+    root: u32,
+    keycode: u8,
+    base: ModMask,
+) -> Result<(), HotkeyError> {
+    let mut grabbed = Vec::new();
+    for mods in grab_combinations(base) {
+        let result = conn
+            .grab_key(true, root, mods, keycode, GrabMode::ASYNC, GrabMode::ASYNC)
+            .map_err(|e| HotkeyError::Failed(format!("could not grab the hotkey: {e}")))
+            .and_then(|cookie| {
+                cookie.check().map_err(|e| {
+                    HotkeyError::Failed(format!(
+                        "could not grab the hotkey (already grabbed by another application?): {e}"
+                    ))
+                })
+            });
+        match result {
+            Ok(()) => grabbed.push(mods),
+            Err(e) => {
+                for mods in grabbed {
+                    let _ = conn.ungrab_key(keycode, root, mods);
+                }
+                let _ = conn.flush();
+                return Err(e);
+            }
+        }
+    }
+    Ok(())
 }
 
-fn ungrab_key(conn: &impl Connection, root: u32, keycode: u8) {
-    let _ = conn.ungrab_key(keycode, root, ModMask::ANY);
+fn ungrab_key(conn: &impl Connection, root: u32, keycode: u8, base: ModMask) {
+    for mods in grab_combinations(base) {
+        let _ = conn.ungrab_key(keycode, root, mods);
+    }
     let _ = conn.flush();
 }
 
 /// Resolve `chord` against the current keyboard mapping and grab it. Shared
-/// setup for both waits below; `mods` is the chord's wanted modifier bits
-/// for matching, not what the grab itself was registered with (ANY).
+/// setup for both waits below.
 fn setup(chord: &Chord) -> Result<(RustConnection, u32, u8, ModMask), HotkeyError> {
     let (conn, screen_num) = connect()?;
+    enable_detectable_autorepeat(&conn)?;
     let root = conn.setup().roots[screen_num].root;
     let keysym = keysym_for(&chord.key).ok_or_else(|| {
         HotkeyError::Failed(format!(
@@ -190,7 +277,7 @@ fn setup(chord: &Chord) -> Result<(RustConnection, u32, u8, ModMask), HotkeyErro
     })?;
     let keycode = keycode_for_keysym(&conn, keysym)?;
     let mods = mod_mask(chord);
-    grab_key(&conn, root, keycode)?;
+    grab_key(&conn, root, keycode, mods)?;
     Ok((conn, root, keycode, mods))
 }
 
@@ -219,6 +306,16 @@ fn session_matches(session: &Session, chord: &Chord) -> bool {
 }
 
 pub fn wait_for_press(chord: &Chord) -> Result<(), HotkeyError> {
+    // A previous cycle may have been abandoned (a cancelled RPC, a caller
+    // bug) without a matching wait_for_release, leaving its grab live in
+    // SESSION. A fresh press always starts from a clean slate: ungrab
+    // whatever's there before grabbing again, or setup()'s own grab_key
+    // would hit BadAccess against our own stale grab and this hotkey would
+    // be bricked for the rest of the process's life.
+    if let Some(stale) = SESSION.lock().unwrap_or_else(|p| p.into_inner()).take() {
+        ungrab_key(&stale.conn, stale.root, stale.keycode, stale.mods);
+    }
+
     let (conn, root, keycode, mods) = setup(chord)?;
     let result = loop {
         match conn.wait_for_event() {
@@ -245,7 +342,7 @@ pub fn wait_for_press(chord: &Chord) -> Result<(), HotkeyError> {
             Ok(())
         }
         Err(e) => {
-            ungrab_key(&conn, root, keycode);
+            ungrab_key(&conn, root, keycode, mods);
             Err(e)
         }
     }
@@ -259,7 +356,7 @@ pub fn wait_for_release(chord: &Chord, max_duration: Duration) -> Result<Duratio
         .unwrap_or_else(|p| p.into_inner())
         .take()
         .filter(|s| session_matches(s, chord));
-    let (conn, root, keycode, _mods) = match reusable {
+    let (conn, root, keycode, mods) = match reusable {
         Some(s) => (s.conn, s.root, s.keycode, s.mods),
         None => setup(chord)?,
     };
@@ -275,7 +372,7 @@ pub fn wait_for_release(chord: &Chord, max_duration: Duration) -> Result<Duratio
             // Keycode only, deliberately no modifier check here — see the
             // module comment.
             Ok(Event::KeyRelease(e)) if e.detail == keycode => {
-                ungrab_key(&conn, root, keycode);
+                ungrab_key(&conn, root, keycode, mods);
                 let _ = tx.send(Ok(()));
                 return;
             }
@@ -301,11 +398,11 @@ pub fn wait_for_release(chord: &Chord, max_duration: Duration) -> Result<Duratio
 // This file only compiles under cfg(target_os = "linux"), so these tests run
 // on Linux, not on this (macOS) development host — `cargo check`/`clippy
 // --target x86_64-unknown-linux-gnu` confirm the file compiles, but not that
-// these pass; there is no way to run them here. session_matches and the
-// grab-persistence fix itself (the Critical finding) need a live X11
-// connection and are not covered by these — they document and exercise the
-// pure pieces: relevant_state_matches (the AnyModifier-grab + software
-// filter fix for finding #4) and the mask/keysym helpers.
+// these pass; there is no way to run them here. session_matches, the
+// grab-persistence/stale-session-cleanup fixes and detectable autorepeat all
+// need a live X11 connection and are not covered by these — they document
+// and exercise the pure pieces: relevant_state_matches, grab_combinations,
+// and the mask/keysym helpers.
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -371,5 +468,29 @@ mod tests {
     #[test]
     fn keysym_for_rejects_multi_char_non_space() {
         assert_eq!(keysym_for("f13"), None);
+    }
+
+    #[test]
+    fn grab_combinations_covers_every_lock_subset_exactly_once() {
+        // Finding 3's fix: base plus every subset of {Lock, Mod2, Mod5} —
+        // 8 distinct masks, all still containing base, none equal to
+        // ModMask::ANY (which would also match the bare key alone).
+        let base = mod_mask(&chord(MOD_CTRL | MOD_SHIFT, "v"));
+        let combos: Vec<ModMask> = grab_combinations(base).collect();
+        assert_eq!(combos.len(), 8);
+        assert_eq!(
+            combos
+                .iter()
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            8
+        );
+        for m in &combos {
+            assert_eq!(*m & base, base, "every combination must still require base");
+        }
+        assert!(
+            combos.contains(&base),
+            "the no-lock combination (base itself) must be included"
+        );
     }
 }
