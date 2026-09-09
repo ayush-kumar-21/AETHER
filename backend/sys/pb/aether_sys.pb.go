@@ -550,6 +550,274 @@ func (x *HealthStatus) GetPlatform() string {
 	return ""
 }
 
+type AwaitRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Chord         string                 `protobuf:"bytes,1,opt,name=chord,proto3" json:"chord,omitempty"`
+	MaxDurationMs int64                  `protobuf:"varint,2,opt,name=max_duration_ms,json=maxDurationMs,proto3" json:"max_duration_ms,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AwaitRequest) Reset() {
+	*x = AwaitRequest{}
+	mi := &file_aether_sys_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AwaitRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AwaitRequest) ProtoMessage() {}
+
+func (x *AwaitRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AwaitRequest.ProtoReflect.Descriptor instead.
+func (*AwaitRequest) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *AwaitRequest) GetChord() string {
+	if x != nil {
+		return x.Chord
+	}
+	return ""
+}
+
+func (x *AwaitRequest) GetMaxDurationMs() int64 {
+	if x != nil {
+		return x.MaxDurationMs
+	}
+	return 0
+}
+
+type UtteranceText struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UtteranceText) Reset() {
+	*x = UtteranceText{}
+	mi := &file_aether_sys_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UtteranceText) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UtteranceText) ProtoMessage() {}
+
+func (x *UtteranceText) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UtteranceText.ProtoReflect.Descriptor instead.
+func (*UtteranceText) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *UtteranceText) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type SpeakRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpeakRequest) Reset() {
+	*x = SpeakRequest{}
+	mi := &file_aether_sys_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpeakRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpeakRequest) ProtoMessage() {}
+
+func (x *SpeakRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpeakRequest.ProtoReflect.Descriptor instead.
+func (*SpeakRequest) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *SpeakRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type SpeechAudio struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Audio         []byte                 `protobuf:"bytes,1,opt,name=audio,proto3" json:"audio,omitempty"`
+	Format        string                 `protobuf:"bytes,2,opt,name=format,proto3" json:"format,omitempty"` // "wav"
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SpeechAudio) Reset() {
+	*x = SpeechAudio{}
+	mi := &file_aether_sys_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SpeechAudio) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SpeechAudio) ProtoMessage() {}
+
+func (x *SpeechAudio) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SpeechAudio.ProtoReflect.Descriptor instead.
+func (*SpeechAudio) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *SpeechAudio) GetAudio() []byte {
+	if x != nil {
+		return x.Audio
+	}
+	return nil
+}
+
+func (x *SpeechAudio) GetFormat() string {
+	if x != nil {
+		return x.Format
+	}
+	return ""
+}
+
+type ModelProgress struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Model         string                 `protobuf:"bytes,1,opt,name=model,proto3" json:"model,omitempty"`
+	BytesDone     int64                  `protobuf:"varint,2,opt,name=bytes_done,json=bytesDone,proto3" json:"bytes_done,omitempty"`
+	BytesTotal    int64                  `protobuf:"varint,3,opt,name=bytes_total,json=bytesTotal,proto3" json:"bytes_total,omitempty"`
+	Done          bool                   `protobuf:"varint,4,opt,name=done,proto3" json:"done,omitempty"`
+	Error         string                 `protobuf:"bytes,5,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ModelProgress) Reset() {
+	*x = ModelProgress{}
+	mi := &file_aether_sys_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ModelProgress) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ModelProgress) ProtoMessage() {}
+
+func (x *ModelProgress) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ModelProgress.ProtoReflect.Descriptor instead.
+func (*ModelProgress) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ModelProgress) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *ModelProgress) GetBytesDone() int64 {
+	if x != nil {
+		return x.BytesDone
+	}
+	return 0
+}
+
+func (x *ModelProgress) GetBytesTotal() int64 {
+	if x != nil {
+		return x.BytesTotal
+	}
+	return 0
+}
+
+func (x *ModelProgress) GetDone() bool {
+	if x != nil {
+		return x.Done
+	}
+	return false
+}
+
+func (x *ModelProgress) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
 var File_aether_sys_proto protoreflect.FileDescriptor
 
 const file_aether_sys_proto_rawDesc = "" +
@@ -590,7 +858,25 @@ const file_aether_sys_proto_rawDesc = "" +
 	"\tfrontmost\x18\x02 \x01(\v2\x1b.aether.sys.v1.FrontmostAppR\tfrontmost\"D\n" +
 	"\fHealthStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x1a\n" +
-	"\bplatform\x18\x02 \x01(\tR\bplatform2\xdf\x02\n" +
+	"\bplatform\x18\x02 \x01(\tR\bplatform\"L\n" +
+	"\fAwaitRequest\x12\x14\n" +
+	"\x05chord\x18\x01 \x01(\tR\x05chord\x12&\n" +
+	"\x0fmax_duration_ms\x18\x02 \x01(\x03R\rmaxDurationMs\"#\n" +
+	"\rUtteranceText\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\"\"\n" +
+	"\fSpeakRequest\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\";\n" +
+	"\vSpeechAudio\x12\x14\n" +
+	"\x05audio\x18\x01 \x01(\fR\x05audio\x12\x16\n" +
+	"\x06format\x18\x02 \x01(\tR\x06format\"\x8f\x01\n" +
+	"\rModelProgress\x12\x14\n" +
+	"\x05model\x18\x01 \x01(\tR\x05model\x12\x1d\n" +
+	"\n" +
+	"bytes_done\x18\x02 \x01(\x03R\tbytesDone\x12\x1f\n" +
+	"\vbytes_total\x18\x03 \x01(\x03R\n" +
+	"bytesTotal\x12\x12\n" +
+	"\x04done\x18\x04 \x01(\bR\x04done\x12\x14\n" +
+	"\x05error\x18\x05 \x01(\tR\x05error2\xdf\x02\n" +
 	"\x04Apps\x12C\n" +
 	"\rListInstalled\x12\x14.aether.sys.v1.Empty\x1a\x1c.aether.sys.v1.InstalledApps\x12C\n" +
 	"\x06Launch\x12\x1c.aether.sys.v1.LaunchRequest\x1a\x1b.aether.sys.v1.LaunchResult\x12E\n" +
@@ -598,7 +884,11 @@ const file_aether_sys_proto_rawDesc = "" +
 	"\tFrontmost\x12\x14.aether.sys.v1.Empty\x1a\x1b.aether.sys.v1.FrontmostApp\x12F\n" +
 	"\rWaitFrontmost\x12\x1a.aether.sys.v1.WaitRequest\x1a\x19.aether.sys.v1.WaitResult2D\n" +
 	"\x06Health\x12:\n" +
-	"\x05Check\x12\x14.aether.sys.v1.Empty\x1a\x1b.aether.sys.v1.HealthStatusB0Z.github.com/azuredrive/aether/backend/sys/pb;pbb\x06proto3"
+	"\x05Check\x12\x14.aether.sys.v1.Empty\x1a\x1b.aether.sys.v1.HealthStatus2\xe1\x01\n" +
+	"\x05Voice\x12K\n" +
+	"\x0eAwaitUtterance\x12\x1b.aether.sys.v1.AwaitRequest\x1a\x1c.aether.sys.v1.UtteranceText\x12@\n" +
+	"\x05Speak\x12\x1b.aether.sys.v1.SpeakRequest\x1a\x1a.aether.sys.v1.SpeechAudio\x12I\n" +
+	"\x11EnsureVoiceModels\x12\x14.aether.sys.v1.Empty\x1a\x1c.aether.sys.v1.ModelProgress0\x01B0Z.github.com/azuredrive/aether/backend/sys/pb;pbb\x06proto3"
 
 var (
 	file_aether_sys_proto_rawDescOnce sync.Once
@@ -612,7 +902,7 @@ func file_aether_sys_proto_rawDescGZIP() []byte {
 	return file_aether_sys_proto_rawDescData
 }
 
-var file_aether_sys_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_aether_sys_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_aether_sys_proto_goTypes = []any{
 	(*Empty)(nil),          // 0: aether.sys.v1.Empty
 	(*InstalledApp)(nil),   // 1: aether.sys.v1.InstalledApp
@@ -624,27 +914,38 @@ var file_aether_sys_proto_goTypes = []any{
 	(*WaitRequest)(nil),    // 7: aether.sys.v1.WaitRequest
 	(*WaitResult)(nil),     // 8: aether.sys.v1.WaitResult
 	(*HealthStatus)(nil),   // 9: aether.sys.v1.HealthStatus
+	(*AwaitRequest)(nil),   // 10: aether.sys.v1.AwaitRequest
+	(*UtteranceText)(nil),  // 11: aether.sys.v1.UtteranceText
+	(*SpeakRequest)(nil),   // 12: aether.sys.v1.SpeakRequest
+	(*SpeechAudio)(nil),    // 13: aether.sys.v1.SpeechAudio
+	(*ModelProgress)(nil),  // 14: aether.sys.v1.ModelProgress
 }
 var file_aether_sys_proto_depIdxs = []int32{
-	1, // 0: aether.sys.v1.InstalledApps.apps:type_name -> aether.sys.v1.InstalledApp
-	6, // 1: aether.sys.v1.WaitResult.frontmost:type_name -> aether.sys.v1.FrontmostApp
-	0, // 2: aether.sys.v1.Apps.ListInstalled:input_type -> aether.sys.v1.Empty
-	3, // 3: aether.sys.v1.Apps.Launch:input_type -> aether.sys.v1.LaunchRequest
-	5, // 4: aether.sys.v1.Apps.OpenURL:input_type -> aether.sys.v1.OpenURLRequest
-	0, // 5: aether.sys.v1.Apps.Frontmost:input_type -> aether.sys.v1.Empty
-	7, // 6: aether.sys.v1.Apps.WaitFrontmost:input_type -> aether.sys.v1.WaitRequest
-	0, // 7: aether.sys.v1.Health.Check:input_type -> aether.sys.v1.Empty
-	2, // 8: aether.sys.v1.Apps.ListInstalled:output_type -> aether.sys.v1.InstalledApps
-	4, // 9: aether.sys.v1.Apps.Launch:output_type -> aether.sys.v1.LaunchResult
-	4, // 10: aether.sys.v1.Apps.OpenURL:output_type -> aether.sys.v1.LaunchResult
-	6, // 11: aether.sys.v1.Apps.Frontmost:output_type -> aether.sys.v1.FrontmostApp
-	8, // 12: aether.sys.v1.Apps.WaitFrontmost:output_type -> aether.sys.v1.WaitResult
-	9, // 13: aether.sys.v1.Health.Check:output_type -> aether.sys.v1.HealthStatus
-	8, // [8:14] is the sub-list for method output_type
-	2, // [2:8] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	1,  // 0: aether.sys.v1.InstalledApps.apps:type_name -> aether.sys.v1.InstalledApp
+	6,  // 1: aether.sys.v1.WaitResult.frontmost:type_name -> aether.sys.v1.FrontmostApp
+	0,  // 2: aether.sys.v1.Apps.ListInstalled:input_type -> aether.sys.v1.Empty
+	3,  // 3: aether.sys.v1.Apps.Launch:input_type -> aether.sys.v1.LaunchRequest
+	5,  // 4: aether.sys.v1.Apps.OpenURL:input_type -> aether.sys.v1.OpenURLRequest
+	0,  // 5: aether.sys.v1.Apps.Frontmost:input_type -> aether.sys.v1.Empty
+	7,  // 6: aether.sys.v1.Apps.WaitFrontmost:input_type -> aether.sys.v1.WaitRequest
+	0,  // 7: aether.sys.v1.Health.Check:input_type -> aether.sys.v1.Empty
+	10, // 8: aether.sys.v1.Voice.AwaitUtterance:input_type -> aether.sys.v1.AwaitRequest
+	12, // 9: aether.sys.v1.Voice.Speak:input_type -> aether.sys.v1.SpeakRequest
+	0,  // 10: aether.sys.v1.Voice.EnsureVoiceModels:input_type -> aether.sys.v1.Empty
+	2,  // 11: aether.sys.v1.Apps.ListInstalled:output_type -> aether.sys.v1.InstalledApps
+	4,  // 12: aether.sys.v1.Apps.Launch:output_type -> aether.sys.v1.LaunchResult
+	4,  // 13: aether.sys.v1.Apps.OpenURL:output_type -> aether.sys.v1.LaunchResult
+	6,  // 14: aether.sys.v1.Apps.Frontmost:output_type -> aether.sys.v1.FrontmostApp
+	8,  // 15: aether.sys.v1.Apps.WaitFrontmost:output_type -> aether.sys.v1.WaitResult
+	9,  // 16: aether.sys.v1.Health.Check:output_type -> aether.sys.v1.HealthStatus
+	11, // 17: aether.sys.v1.Voice.AwaitUtterance:output_type -> aether.sys.v1.UtteranceText
+	13, // 18: aether.sys.v1.Voice.Speak:output_type -> aether.sys.v1.SpeechAudio
+	14, // 19: aether.sys.v1.Voice.EnsureVoiceModels:output_type -> aether.sys.v1.ModelProgress
+	11, // [11:20] is the sub-list for method output_type
+	2,  // [2:11] is the sub-list for method input_type
+	2,  // [2:2] is the sub-list for extension type_name
+	2,  // [2:2] is the sub-list for extension extendee
+	0,  // [0:2] is the sub-list for field type_name
 }
 
 func init() { file_aether_sys_proto_init() }
@@ -658,9 +959,9 @@ func file_aether_sys_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_aether_sys_proto_rawDesc), len(file_aether_sys_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   10,
+			NumMessages:   15,
 			NumExtensions: 0,
-			NumServices:   2,
+			NumServices:   3,
 		},
 		GoTypes:           file_aether_sys_proto_goTypes,
 		DependencyIndexes: file_aether_sys_proto_depIdxs,

@@ -81,3 +81,35 @@ service Apps {
 service Health {
   rpc Check(Empty) returns (HealthStatus);
 }
+
+message AwaitRequest {
+  string chord = 1;
+  int64 max_duration_ms = 2;
+}
+
+message UtteranceText {
+  string text = 1;
+}
+
+message SpeakRequest {
+  string text = 1;
+}
+
+message SpeechAudio {
+  bytes audio = 1;
+  string format = 2; // "wav"
+}
+
+message ModelProgress {
+  string model = 1;
+  int64 bytes_done = 2;
+  int64 bytes_total = 3;
+  bool done = 4;
+  string error = 5;
+}
+
+service Voice {
+  rpc AwaitUtterance(AwaitRequest) returns (UtteranceText);
+  rpc Speak(SpeakRequest) returns (SpeechAudio);
+  rpc EnsureVoiceModels(Empty) returns (stream ModelProgress);
+}
