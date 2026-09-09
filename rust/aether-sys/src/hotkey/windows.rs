@@ -7,6 +7,14 @@
 //! messages (GetMessage/DispatchMessage), so installation happens on its own
 //! dedicated thread — this crate's async runtime doesn't run one, and the
 //! caller of wait_for_press/wait_for_release shouldn't have to.
+//!
+//! Two fixes that fall out of installing a fresh hook per call: (1)
+//! wait_for_release checks GetAsyncKeyState once its hook is live and treats
+//! "not held" as an immediate release, covering a release that happened in
+//! the gap between wait_for_press's hook tearing down and this one coming
+//! up. (2) the release edge matches the vk code only, not the full chord —
+//! requiring modifiers still held at release time misfires on the ordinary
+//! case of lifting cmd/shift a few ms before the letter key.
 
 use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
@@ -25,13 +33,16 @@ use windows::Win32::UI::WindowsAndMessaging::{
 
 use super::{Chord, HotkeyError, MOD_ALT, MOD_CMD, MOD_CTRL, MOD_SHIFT};
 
+fn vk_for(key: &str) -> Option<u32> {
+    match key {
+        "space" => Some(0x20),
+        c if c.len() == 1 => Some(c.to_ascii_uppercase().as_bytes()[0] as u32),
+        _ => None,
+    }
+}
+
 fn vk_matches(key: &str, vk: u32) -> bool {
-    let want = match key {
-        "space" => 0x20,
-        c if c.len() == 1 => c.to_ascii_uppercase().as_bytes()[0] as u32,
-        _ => return false,
-    };
-    vk == want
+    vk_for(key) == Some(vk)
 }
 
 fn modifiers_held(chord: &Chord) -> bool {
@@ -66,7 +77,16 @@ unsafe extern "system" fn hook_proc(code: i32, wparam: WPARAM, lparam: LPARAM) -
 
             if let Ok(guard) = state().lock() {
                 if let Some((chord, tx)) = guard.as_ref() {
-                    if vk_matches(&chord.key, info.vkCode) && modifiers_held(chord) {
+                    // Press requires the full chord (vk + every modifier);
+                    // release matches vk alone — requiring modifiers still
+                    // held at release time misfires on the ordinary case of
+                    // lifting cmd/shift a few ms before the letter key.
+                    let matched = if down {
+                        vk_matches(&chord.key, info.vkCode) && modifiers_held(chord)
+                    } else {
+                        vk_matches(&chord.key, info.vkCode)
+                    };
+                    if matched {
                         let _ = tx.send(down);
                     }
                 }
@@ -196,6 +216,21 @@ pub fn wait_for_press(chord: &Chord) -> Result<(), HotkeyError> {
 pub fn wait_for_release(chord: &Chord, max_duration: Duration) -> Result<Duration, HotkeyError> {
     let start = Instant::now();
     let (handle, rx) = watch(chord.clone())?;
+
+    // watch() blocks until the hook is confirmed installed, but that is
+    // still strictly after wait_for_press already returned — a release
+    // landing in that gap (UnhookWindowsHookEx -> SetWindowsHookExW) would
+    // otherwise never be seen, and the wait would run to max_duration for
+    // what was actually a quick tap. Check the key's current state once the
+    // hook is live — same fix, same API, as modifiers_held above.
+    if let Some(vk) = vk_for(&chord.key) {
+        let held = unsafe { (GetAsyncKeyState(vk as i32) as u16) & 0x8000 != 0 };
+        if !held {
+            handle.stop();
+            return Ok(start.elapsed());
+        }
+    }
+
     let result = loop {
         let remaining = max_duration.saturating_sub(start.elapsed());
         match rx.recv_timeout(remaining) {
@@ -211,4 +246,32 @@ pub fn wait_for_release(chord: &Chord, max_duration: Duration) -> Result<Duratio
     };
     handle.stop();
     result
+}
+
+// This file only compiles under cfg(target_os = "windows"), so these tests
+// run on Windows CI, not on this (macOS) development host — `cargo check`/
+// `clippy --target x86_64-pc-windows-msvc` confirm the file compiles, but
+// not that these pass. modifiers_held/GetAsyncKeyState itself reads live
+// hardware state and has no portable way to be exercised outside real
+// Windows, so it is deliberately left untested here — vk_for/vk_matches are
+// the pure pieces of the same release-edge fix and are covered.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn vk_matches_ignores_case() {
+        assert!(vk_matches("v", vk_for("v").unwrap()));
+    }
+
+    #[test]
+    fn vk_matches_rejects_the_wrong_key() {
+        assert!(!vk_matches("v", vk_for("b").unwrap()));
+    }
+
+    #[test]
+    fn unmapped_keys_have_no_vk() {
+        assert_eq!(vk_for("f13"), None);
+        assert_eq!(vk_for(""), None);
+    }
 }

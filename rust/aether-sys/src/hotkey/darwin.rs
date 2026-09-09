@@ -23,6 +23,17 @@
 //! tap, stops its run loop, joins its thread) before the call returns —
 //! otherwise every press/release would leak one system-wide event tap and
 //! thread forever.
+//!
+//! Two more fixes that fall out of that per-call scoping: (1) the gap
+//! between wait_for_press's tap tearing down and wait_for_release's tap
+//! coming back up is real time in which the key could already come back up
+//! — wait_for_release checks CGEventSource::key_state once its tap is live
+//! and treats "not held" as an immediate release rather than waiting for an
+//! event that already happened. (2) the release edge matches keycode only,
+//! not the full chord — requiring modifiers still held at release time
+//! misfires on the ordinary case of lifting cmd/shift a few ms before the
+//! letter key. killswitch_darwin.m never hit either: it only watches
+//! keyDown, once, for the life of the process.
 
 use std::cell::RefCell;
 use std::ffi::c_void;
@@ -33,12 +44,14 @@ use std::time::{Duration, Instant};
 
 use objc2_core_foundation::{kCFRunLoopCommonModes, CFMachPort, CFRetained, CFRunLoop};
 use objc2_core_graphics::{
-    CGEvent, CGEventField, CGEventFlags, CGEventMask, CGEventTapLocation, CGEventTapOptions,
-    CGEventTapPlacement, CGEventTapProxy, CGEventType,
+    CGEvent, CGEventField, CGEventFlags, CGEventMask, CGEventSource, CGEventSourceStateID,
+    CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventTapProxy, CGEventType,
 };
 
 use super::{Chord, HotkeyError, MOD_ALT, MOD_CMD, MOD_CTRL, MOD_SHIFT};
 
+/// Full chord match: keycode and every modifier bit — this is what "the
+/// chord is pressed" means, so it's used on the press edge only.
 fn matches(chord: &Chord, keycode: i64, flags: CGEventFlags) -> bool {
     let want_cmd = chord.modifiers & MOD_CMD != 0;
     let want_ctrl = chord.modifiers & MOD_CTRL != 0;
@@ -57,8 +70,8 @@ fn matches(chord: &Chord, keycode: i64, flags: CGEventFlags) -> bool {
 
 /// A small, deliberately short table: push-to-talk chords are letters, digits
 /// and space, not the whole keyboard. Extend as real chords need it.
-fn keycode_matches(key: &str, keycode: i64) -> bool {
-    let want = match key {
+fn keycode_for(key: &str) -> Option<i64> {
+    Some(match key {
         "space" => 49,
         "a" => 0,
         "b" => 11,
@@ -86,9 +99,12 @@ fn keycode_matches(key: &str, keycode: i64) -> bool {
         "x" => 7,
         "y" => 16,
         "z" => 6,
-        _ => return false,
-    };
-    keycode == want
+        _ => return None,
+    })
+}
+
+fn keycode_matches(key: &str, keycode: i64) -> bool {
+    keycode_for(key) == Some(keycode)
 }
 
 enum Signal {
@@ -139,9 +155,20 @@ unsafe extern "C-unwind" fn on_event(
     // or touch an NSEvent here. See the module comment.
     let cg_event = unsafe { event.as_ref() };
     let keycode = CGEvent::integer_value_field(Some(cg_event), CGEventField::KeyboardEventKeycode);
-    let flags = CGEvent::flags(Some(cg_event));
 
-    if matches(&ctx.chord, keycode, flags) {
+    // Press requires the full chord (keycode + every modifier); release
+    // matches on keycode alone. Requiring the modifiers still be held at
+    // release time would misfire on the ordinary case of lifting cmd/shift
+    // a few ms before the letter key — routine hand movement, not a
+    // different chord.
+    let matched = if event_type == CGEventType::KeyDown {
+        let flags = CGEvent::flags(Some(cg_event));
+        matches(&ctx.chord, keycode, flags)
+    } else {
+        keycode_matches(&ctx.chord.key, keycode)
+    };
+
+    if matched {
         let signal = if event_type == CGEventType::KeyDown {
             Signal::Pressed
         } else {
@@ -322,6 +349,22 @@ pub fn wait_for_press(chord: &Chord) -> Result<(), HotkeyError> {
 pub fn wait_for_release(chord: &Chord, max_duration: Duration) -> Result<Duration, HotkeyError> {
     let start = Instant::now();
     let (handle, rx) = spawn_tap(chord.clone())?;
+
+    // spawn_tap blocks until the tap is confirmed enabled, but that is still
+    // strictly after wait_for_press already returned — a release landing in
+    // that gap (thread join, thread spawn, CGEventTapCreate, run-loop-source
+    // add) would otherwise never be seen, and the wait would run to
+    // max_duration for what was actually a quick tap. Check the key's
+    // current physical state once the tap is live; if it is already up,
+    // report that immediately instead of waiting for an event that already
+    // happened.
+    if let Some(code) = keycode_for(&chord.key) {
+        if !CGEventSource::key_state(CGEventSourceStateID::HIDSystemState, code as u16) {
+            handle.stop();
+            return Ok(start.elapsed());
+        }
+    }
+
     let result = loop {
         let remaining = max_duration.saturating_sub(start.elapsed());
         match rx.recv_timeout(remaining) {
@@ -337,4 +380,64 @@ pub fn wait_for_release(chord: &Chord, max_duration: Duration) -> Result<Duratio
     };
     handle.stop();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn chord(modifiers: u32, key: &str) -> Chord {
+        Chord {
+            modifiers,
+            key: key.to_string(),
+        }
+    }
+
+    #[test]
+    fn press_requires_every_modifier_bit() {
+        let c = chord(MOD_CMD | MOD_SHIFT, "v");
+        let v_keycode = keycode_for("v").unwrap();
+        assert!(matches(
+            &c,
+            v_keycode,
+            CGEventFlags::MaskCommand | CGEventFlags::MaskShift
+        ));
+        // Regression: an exact-equality press match, not "at least these
+        // bits set" — a stray extra modifier must not match either.
+        assert!(!matches(
+            &c,
+            v_keycode,
+            CGEventFlags::MaskCommand | CGEventFlags::MaskShift | CGEventFlags::MaskControl
+        ));
+    }
+
+    #[test]
+    fn press_fails_when_a_modifier_was_released_early() {
+        // The exact scenario the release-edge fix exists for: by the time
+        // this would be checked against the release event, Shift may
+        // already be up. matches() (press-only) correctly still rejects it.
+        let c = chord(MOD_CMD | MOD_SHIFT, "v");
+        let v_keycode = keycode_for("v").unwrap();
+        assert!(!matches(&c, v_keycode, CGEventFlags::MaskCommand));
+    }
+
+    #[test]
+    fn release_edge_ignores_modifiers_by_construction() {
+        // keycode_matches is what on_event uses for KeyUp — it never looks
+        // at flags at all, so lifting cmd/shift a few ms before the letter
+        // key (routine hand movement) cannot make the release edge miss.
+        let c = chord(MOD_CMD | MOD_SHIFT, "v");
+        assert!(keycode_matches(&c.key, keycode_for("v").unwrap()));
+    }
+
+    #[test]
+    fn release_edge_still_rejects_the_wrong_key() {
+        let c = chord(0, "v");
+        assert!(!keycode_matches(&c.key, keycode_for("b").unwrap()));
+    }
+
+    #[test]
+    fn unmapped_keys_have_no_keycode() {
+        assert_eq!(keycode_for("f13"), None);
+    }
 }
