@@ -206,6 +206,32 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_stale_file_with_the_wrong_checksum_is_redownloaded_and_replaced() {
+        let spec = spec_for(b"correct content").await;
+        let dest = tempdir().unwrap();
+        std::fs::write(model_path(dest.path(), &spec), b"corrupt garbage").unwrap();
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let seen2 = seen.clone();
+        ensure_one(&spec, dest.path(), move |name, done, total| {
+            seen2.lock().unwrap().push((name.to_string(), done, total));
+        })
+        .await
+        .expect("a stale file must be replaced by a fresh download");
+
+        assert!(
+            !seen.lock().unwrap().is_empty(),
+            "progress must be reported — proves a real fetch happened, not a silent no-op"
+        );
+        let on_disk = std::fs::read(model_path(dest.path(), &spec)).unwrap();
+        assert_eq!(
+            format!("{:x}", Sha256::digest(&on_disk)),
+            spec.sha256,
+            "the stale file must be overwritten with content matching the pinned checksum"
+        );
+    }
+
+    #[tokio::test]
     async fn a_checksum_mismatch_is_rejected() {
         let mut spec = spec_for(b"hello model").await;
         spec.sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
