@@ -1,5 +1,6 @@
 pub mod apps;
 pub mod apps_service;
+pub mod capture;
 pub mod fold;
 pub mod health;
 pub mod hotkey;
