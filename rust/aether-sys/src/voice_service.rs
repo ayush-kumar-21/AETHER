@@ -1,6 +1,4 @@
-//! gRPC glue over `models::ensure`, `capture`, `hotkey` and `stt`. `Speak`
-//! belongs to the TTS task that follows this one; it only reports as
-//! not-yet-implemented so the service can be registered now.
+//! gRPC glue over `models::ensure`, `capture`, `hotkey`, `stt` and `tts`.
 
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -12,17 +10,19 @@ use tonic::{Request, Response, Status};
 
 use crate::capture;
 use crate::hotkey;
-use crate::models::{self, ModelError, WHISPER_MODEL};
+use crate::models::{self, ModelError, PIPER_CONFIG, PIPER_MODEL, WHISPER_MODEL};
 use crate::proto::voice_server::Voice;
 use crate::proto::{AwaitRequest, Empty, ModelProgress, SpeakRequest, SpeechAudio, UtteranceText};
 use crate::stt::Transcriber;
+use crate::tts::Synthesizer;
 
 pub struct VoiceService {
     models_dir: PathBuf,
-    // Lazily loaded on first AwaitUtterance call rather than at construction:
-    // the sidecar must still start (Health/Apps/EnsureVoiceModels all need to
-    // work) even before the whisper model has been downloaded.
+    // Both lazily loaded on first use rather than at construction: the sidecar
+    // must still start (Health/Apps/EnsureVoiceModels all need to work) even
+    // before the models have been downloaded.
     transcriber: OnceLock<Transcriber>,
+    synthesizer: OnceLock<Synthesizer>,
 }
 
 impl VoiceService {
@@ -30,6 +30,7 @@ impl VoiceService {
         Self {
             models_dir,
             transcriber: OnceLock::new(),
+            synthesizer: OnceLock::new(),
         }
     }
 
@@ -45,6 +46,21 @@ impl VoiceService {
             ))
         })?;
         Ok(self.transcriber.get_or_init(|| loaded))
+    }
+
+    #[allow(clippy::result_large_err)] // as above
+    fn synthesizer(&self) -> Result<&Synthesizer, Status> {
+        if let Some(s) = self.synthesizer.get() {
+            return Ok(s);
+        }
+        let model = models::model_path(&self.models_dir, &PIPER_MODEL);
+        let config = models::model_path(&self.models_dir, &PIPER_CONFIG);
+        let loaded = Synthesizer::load(&model, &config).map_err(|e| {
+            Status::failed_precondition(format!(
+                "voice model not ready ({e:?}); call EnsureVoiceModels first"
+            ))
+        })?;
+        Ok(self.synthesizer.get_or_init(|| loaded))
     }
 }
 
@@ -103,8 +119,16 @@ impl Voice for VoiceService {
         Ok(Response::new(UtteranceText { text }))
     }
 
-    async fn speak(&self, _: Request<SpeakRequest>) -> Result<Response<SpeechAudio>, Status> {
-        Err(Status::unimplemented("Speak is not wired yet"))
+    async fn speak(&self, req: Request<SpeakRequest>) -> Result<Response<SpeechAudio>, Status> {
+        let audio = self
+            .synthesizer()?
+            .synthesize(&req.into_inner().text)
+            .map_err(|e| Status::internal(format!("{e:?}")))?;
+
+        Ok(Response::new(SpeechAudio {
+            audio,
+            format: "wav".into(),
+        }))
     }
 
     type EnsureVoiceModelsStream =

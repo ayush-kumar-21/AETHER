@@ -54,3 +54,7 @@ python/.venv/
 # Rust build output. The sidecar binary is built by run.sh and by CI; only
 # source and the vendored lockfile are committed.
 rust/target/
+
+# Voice models fetched by hand for the stt/tts tests (hundreds of MB, never
+# committed; the tests skip when this directory is absent).
+.voice-models-test/

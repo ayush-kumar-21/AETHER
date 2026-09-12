@@ -7,6 +7,7 @@ pub mod hotkey;
 pub mod models;
 pub mod runtime;
 pub mod stt;
+pub mod tts;
 pub mod voice_service;
 
 pub mod proto {
