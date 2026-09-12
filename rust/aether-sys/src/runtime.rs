@@ -8,7 +8,7 @@
 //! property a Unix socket does, which a loopback TCP port would not.
 
 use std::future::Future;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[cfg(unix)]
 pub async fn serve(
@@ -23,6 +23,8 @@ pub async fn serve(
     use crate::health::HealthService;
     use crate::proto::apps_server::AppsServer;
     use crate::proto::health_server::HealthServer;
+    use crate::proto::voice_server::VoiceServer;
+    use crate::voice_service::VoiceService;
 
     // A crash leaves the socket file behind and bind() would then fail with
     // "address already in use" on a socket nothing is listening to. Removing it
@@ -50,9 +52,18 @@ pub async fn serve(
     use std::io::Write;
     std::io::stdout().flush()?;
 
+    // Models live next to the socket, in the same per-user runtime directory
+    // — already created and ACL'd above, so voice needs no directory of its
+    // own to set up.
+    let models_dir = socket
+        .parent()
+        .map(|p| p.join("models"))
+        .unwrap_or_else(|| PathBuf::from("models"));
+
     Server::builder()
         .add_service(HealthServer::new(HealthService))
         .add_service(AppsServer::new(AppsService::new()))
+        .add_service(VoiceServer::new(VoiceService::new(models_dir)))
         .serve_with_incoming_shutdown(UnixListenerStream::new(listener), shutdown)
         .await?;
 
@@ -81,6 +92,8 @@ pub async fn serve(
     use crate::health::HealthService;
     use crate::proto::apps_server::AppsServer;
     use crate::proto::health_server::HealthServer;
+    use crate::proto::voice_server::VoiceServer;
+    use crate::voice_service::VoiceService;
 
     // A named pipe is not a filesystem path: there is no stale file to remove
     // and no mode bits to restrict. The per-user runtime directory a real
@@ -119,9 +132,14 @@ pub async fn serve(
         }
     });
 
+    // A pipe name has no filesystem parent to put a models directory next to,
+    // so it goes under the OS temp dir instead — still per-user on Windows.
+    let models_dir = std::env::temp_dir().join("aether-sys").join("models");
+
     Server::builder()
         .add_service(HealthServer::new(HealthService))
         .add_service(AppsServer::new(AppsService::new()))
+        .add_service(VoiceServer::new(VoiceService::new(models_dir)))
         .serve_with_incoming_shutdown(ReceiverStream::new(rx), shutdown)
         .await?;
 
