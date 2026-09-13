@@ -306,6 +306,27 @@ func (w *Worker) askConfirmation(summary string) bool {
 
 func (w *Worker) killed() bool { return w.dispatch.Kill().Fired() }
 
+// AskConfirmation blocks until the frontend answers a pending confirmation,
+// or the current one is cancelled. Exported so voice reuses the single
+// existing confirm channel — there is one pending confirmation in this
+// system at a time, by construction, and voice's model-download consent
+// must go through the same gate as everything else that asks, not a second
+// one.
+func (w *Worker) AskConfirmation(summary string) bool {
+	return w.askConfirmation(summary)
+}
+
+// SetEmit replaces the event sink. Called exactly once, during main's
+// single-threaded startup, strictly before serve() begins reading commands
+// and spawning task goroutines — that ordering is what makes a plain field
+// assignment safe here without a mutex: every later reader of w.emit
+// observes this write through the happens-before edge of that goroutine
+// spawn, not through synchronization on the field itself. Never call this
+// after the worker is live.
+func (w *Worker) SetEmit(fn Emit) {
+	w.emit = fn
+}
+
 // run is the task's whole lifetime.
 //
 // Every path is wrapped: finished has to be emitted exactly once, no matter how

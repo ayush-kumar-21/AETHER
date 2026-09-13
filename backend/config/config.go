@@ -246,6 +246,21 @@ func killHotkey() string {
 	return "ctrl+shift+k"
 }
 
+// VoiceHotkey is the push-to-talk chord. Distinct from KillHotkey so holding
+// one never fires the other.
+var VoiceHotkey = voiceHotkey()
+
+func voiceHotkey() string {
+	if runtime.GOOS == "darwin" {
+		return "cmd+shift+v"
+	}
+	return "ctrl+shift+v"
+}
+
+// VoiceMaxUtterance bounds a single push-to-talk recording. Long enough for
+// a real command, short enough that a stuck key does not record forever.
+const VoiceMaxUtterance = 30 * time.Second
+
 // ---------------------------------------------------------------------------
 // Keyboard shortcuts
 //

@@ -32,10 +32,12 @@ type Command struct {
 
 // The commands backend.dart sends.
 const (
-	CmdSubmit  = "submit"
-	CmdConfirm = "confirm"
-	CmdCancel  = "cancel"
-	CmdPing    = "ping"
+	CmdSubmit       = "submit"
+	CmdConfirm      = "confirm"
+	CmdCancel       = "cancel"
+	CmdPing         = "ping"
+	CmdVoiceEnable  = "voice_enable"
+	CmdVoiceDisable = "voice_disable"
 )
 
 // Event names, matching the switch in backend.dart's event handler.
@@ -66,6 +68,13 @@ type Event struct {
 	Value    any               `json:"value,omitempty"`
 	HasToken *bool             `json:"has_token,omitempty"`
 	Models   map[string]string `json:"models,omitempty"`
+	// Audio carries a spoken reply's synthesized speech, base64-encoded WAV.
+	// Kept out of the binary-vs-text question the rest of this protocol
+	// already settled for screenshots: nothing here ever touches disk, and a
+	// reply clip is small enough that base64's ~33% overhead over a local
+	// pipe does not matter.
+	Audio       string `json:"audio,omitempty"`
+	AudioFormat string `json:"audio_format,omitempty"`
 }
 
 // Line renders the event as one protocol line, newline included.

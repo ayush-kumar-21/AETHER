@@ -129,6 +129,13 @@ func (s *Sidecar) Apps() pb.AppsClient {
 	return s.apps
 }
 
+// Voice is the voice service client.
+func (s *Sidecar) Voice() pb.VoiceClient {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return pb.NewVoiceClient(s.conn)
+}
+
 // Running reports whether the child process is alive.
 //
 // Backed by a mutex-guarded bool rather than cmd.ProcessState: cmd.Wait() runs

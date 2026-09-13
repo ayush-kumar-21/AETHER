@@ -16,6 +16,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"log"
 	"os"
@@ -29,6 +30,7 @@ import (
 	"github.com/azuredrive/aether/backend/protocol"
 	"github.com/azuredrive/aether/backend/shortcuts"
 	"github.com/azuredrive/aether/backend/sys"
+	"github.com/azuredrive/aether/backend/voice"
 	"github.com/azuredrive/aether/backend/worker"
 )
 
@@ -132,6 +134,21 @@ func main() {
 		defer side.Stop()
 	}
 
+	// Voice needs the sidecar's Voice client, so it can only be wired up once
+	// the sidecar block above has run — and only when it actually started.
+	// Same degrade-and-continue posture as memory, shortcuts and the sidecar
+	// itself: no voice rather than a backend that refuses to start.
+	var voiceMgr *voice.Manager
+	if side == nil {
+		log.Print("[aether] voice unavailable — aether-sys did not start")
+	} else if dir, err := config.DataDir(); err != nil {
+		log.Printf("[aether] could not resolve the data directory (%v) — "+
+			"continuing without voice.", err)
+	} else {
+		voiceMgr = voice.NewManager(side.Voice(), w.Submit, w.AskConfirmation, dir)
+		w.SetEmit(voiceMgr.WrapEmit(emit))
+	}
+
 	announce()
 
 	// The kill-switch hotkey is the backend's, not the frontend's: it has to
@@ -145,7 +162,7 @@ func main() {
 	}()
 
 	log.Print("[aether] backend ready — waiting for commands on stdin")
-	serve(w)
+	serve(w, voiceMgr)
 	log.Print("[aether] stdin closed — backend exiting")
 }
 
@@ -175,8 +192,10 @@ func fileExists(path string) bool {
 	return err == nil
 }
 
-// serve reads commands until stdin closes.
-func serve(w *worker.Worker) {
+// serve reads commands until stdin closes. voiceMgr is nil when the sidecar
+// never started; the two voice commands are simply unreachable in that case
+// (the frontend has nothing to enable against).
+func serve(w *worker.Worker, voiceMgr *voice.Manager) {
 	scanner := bufio.NewScanner(os.Stdin)
 	// A pasted task can be long; the default 64KB token limit would silently
 	// truncate one rather than fail loudly.
@@ -205,6 +224,20 @@ func serve(w *worker.Worker) {
 			w.Cancel()
 		case protocol.CmdPing:
 			emit(protocol.Pong())
+		case protocol.CmdVoiceEnable:
+			if voiceMgr == nil {
+				log.Print("[aether] voice_enable: voice is unavailable")
+				continue
+			}
+			go func() {
+				if err := voiceMgr.Enable(context.Background()); err != nil {
+					log.Printf("[aether] voice: %v", err)
+				}
+			}()
+		case protocol.CmdVoiceDisable:
+			if voiceMgr != nil {
+				voiceMgr.Disable()
+			}
 		default:
 			log.Printf("[aether] unknown command %q", cmd.Cmd)
 		}
