@@ -115,6 +115,25 @@ jobs:
         shell: bash
         run: cp "../rust/target/release/${{ matrix.sidecar }}" "dist/Aether/${{ matrix.sidecar }}"
 
+      # espeak-ng (vendored by piper-rs for phonemization) locates its data
+      # directory at runtime by checking an env var, then the cwd, then a path
+      # baked in at build time pointing into cargo's OUT_DIR — which does not
+      # exist on a user's machine after this binary is packaged and shipped.
+      # Bundle the real data directory into the archive so main.go can point
+      # PIPER_ESPEAKNG_DATA_DIRECTORY at it (see backend/cmd/aether/main.go's
+      # espeakNgDataDir). `shell: bash` makes this one syntax on all three
+      # OSes, including Windows, where the runner still carries a bash.
+      - name: Bundle espeak-ng's data directory
+        shell: bash
+        working-directory: rust
+        run: |
+          data_dir=$(find target/release/build -maxdepth 4 -type d -name espeak-ng-data | head -1)
+          if [ -z "$data_dir" ]; then
+            echo "::error::espeak-ng-data directory not found under target/release/build — did the build layout change?"
+            exit 1
+          fi
+          cp -R "$data_dir" "../backend/dist/Aether/espeak-ng-data"
+
       - name: Smoke-test the binary
         if: runner.os != 'Windows'
         run: |

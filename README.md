@@ -108,6 +108,20 @@ warning naming the setting and runs without a global kill switch.
 > `NSEvent` and never subscribes to system-defined events: it reads the keycode
 > and flags off the `CGEvent` directly, which is all a modifier chord needs.
 
+### Push-to-talk
+
+Holding <kbd>⌘⇧V</kbd> (<kbd>Ctrl⇧V</kbd> on Windows/Linux) records your voice
+instead of typing. Release the chord and the utterance is transcribed and
+handed to `w.Submit` exactly as if you had typed it — nothing downstream of
+that point knows or cares whether a command was spoken or typed.
+
+Everything happens on-device, after a one-time download: speech-to-text
+(`whisper-rs`) and text-to-speech (Piper, via `piper-rs`) both run locally in
+the `aether-sys` sidecar, so a spoken command never leaves the machine to be
+understood, and a spoken reply never leaves the machine to be synthesized.
+The first time you use voice, Aether asks before fetching the ~230MB of
+speech models it needs — see "What gets downloaded" below.
+
 ### OS work runs in a supervised child process
 
 Screen capture, synthetic input and app launching all end up calling into
@@ -126,6 +140,28 @@ second compiled binary in the download, not one. If it crashes, the backend
 notices the socket close, reports the failure up the same path as any other
 tool error, and stops — the run aborts rather than silently resuming against
 a process that is no longer there.
+
+#### What gets downloaded
+
+The release archive is the two binaries above, plus (since voice shipped)
+`espeak-ng`'s data directory bundled next to them — `piper-rs` vendors
+`espeak-ng` for phonemization, and that data has to ship compiled in rather
+than fetched, so voice's own one-time download below stays limited to the
+speech models themselves.
+
+The **only** thing Aether ever fetches after that is voice's speech models,
+and only if you use voice at all:
+
+- **~230MB**, downloaded once into `config.DataDir()` — your per-user
+  application data directory, not a temp file.
+- **Gated behind an explicit confirmation** naming the size, the first time
+  you hold the push-to-talk hotkey. Decline and voice stays off; nothing else
+  in Aether is affected.
+- **Never re-fetched.** Once the files exist on disk, every later launch uses
+  them as-is.
+- **Never used to justify a network call at inference time.** Once
+  downloaded, speech-to-text and text-to-speech run entirely offline — the
+  download is a one-time cost, not a subscription to a remote service.
 
 ### Complex plans ask first
 

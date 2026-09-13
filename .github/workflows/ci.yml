@@ -212,12 +212,31 @@ jobs:
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libx11-dev
 
+      # whisper-rs needs a C++ toolchain and libclang (for bindgen); cpal needs
+      # ALSA headers on Linux only. ort's download-binaries feature needs no
+      # extra install here, but it does fetch its prebuilt ONNX Runtime over
+      # the network during `cargo build` — this job's Rust build steps now
+      # need egress they did not need before. GitHub-hosted runners have
+      # internet access by default, so this is not flagged as a problem to
+      # work around, just a dependency worth naming.
+      - name: Install Linux audio + STT build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libclang-dev
+
+      - name: Install libclang (macOS, Windows)
+        if: runner.os != 'Linux'
+        run: echo "macOS and Windows runners already carry a usable libclang; nothing to install"
+
       - name: Format
         run: cargo fmt --check
 
       - name: Clippy
         run: cargo clippy --all-targets -- -D warnings
 
+      # stt.rs and tts.rs's plumbing tests need a real model file and skip
+      # gracefully without one — CI does not download the ~230MB of voice
+      # models on every run, so these report SKIP here by design. They are
+      # exercised locally, once, after a real `models::ensure` run.
       - name: Test
         run: cargo test
 

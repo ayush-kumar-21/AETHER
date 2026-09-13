@@ -123,7 +123,12 @@ func main() {
 	// Started after the worker so OnCrash can close over it: a crashed sidecar
 	// aborts the in-flight run via w.Cancel() rather than silently resuming a
 	// plan whose executor vanished.
+	var sidecarEnv []string
+	if dir := espeakNgDataDir(); dir != "" {
+		sidecarEnv = append(sidecarEnv, "PIPER_ESPEAKNG_DATA_DIRECTORY="+dir)
+	}
 	if s, err := sys.StartSidecar(sidecarBinaryPath(), sys.SidecarOptions{
+		Env:     sidecarEnv,
 		OnCrash: func(error) { w.Cancel() },
 	}); err != nil {
 		log.Printf("[aether] could not start aether-sys (%v) — continuing "+
@@ -190,6 +195,25 @@ func sidecarBinaryPath() string {
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// espeakNgDataDir finds a bundled espeak-ng-data directory next to this
+// binary, the way a release archive ships it (see .github/workflows/release.yml).
+// It returns "" when there is none — the normal case in dev/`go run`, where
+// espeak-rs's own fallback chain (env var, cwd, its build-time OUT_DIR) already
+// finds the data it was built with. Returning "" rather than a guessed path
+// matters: setting PIPER_ESPEAKNG_DATA_DIRECTORY to somewhere that does not
+// exist would override that working fallback with a broken one.
+func espeakNgDataDir() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return ""
+	}
+	dir := filepath.Join(filepath.Dir(exe), "espeak-ng-data")
+	if info, err := os.Stat(dir); err == nil && info.IsDir() {
+		return dir
+	}
+	return ""
 }
 
 // serve reads commands until stdin closes. voiceMgr is nil when the sidecar

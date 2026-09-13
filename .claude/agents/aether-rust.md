@@ -11,7 +11,12 @@ You own `rust/`, `proto/`, and `backend/sys/client.go`.
 
 - `rust/` — the `aether-sys` cargo workspace member: `fold.rs`, the platform
   launchers (`objc2` on macOS, `windows` on Windows, `x11rb` on Linux), the
-  gRPC server and the readiness handshake
+  gRPC server and the readiness handshake, plus voice: `hotkey/` (push-to-talk
+  chord parsing and the three platform `wait_for_*` listeners), `capture.rs`
+  (microphone capture), `stt.rs` (whisper-rs transcription), `tts.rs` (Piper
+  synthesis) and `models.rs` (the one-time speech-model download). No new
+  directory is contested by this — all of it lives inside `rust/`, which this
+  agent already owns in full.
 - `proto/aether_sys.proto` — the contract both languages implement against
 - `backend/sys/client.go` — the Go side of the seam: sidecar supervision
   (`StartSidecar`, restart on crash, `Stop`), the gRPC client, and the socket

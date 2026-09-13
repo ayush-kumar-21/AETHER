@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -27,5 +28,33 @@ func TestSidecarBinaryPathFallsBackToDebugBuild(t *testing.T) {
 	got := sidecarBinaryPath()
 	if !strings.Contains(got, "target") || !strings.Contains(got, "debug") {
 		t.Errorf("sidecarBinaryPath() fallback = %q, want it to point at target/debug", got)
+	}
+}
+
+// TestEspeakNgDataDirAbsentByDefault covers the dev/`go run` case: no
+// espeak-ng-data directory sits next to the test binary, so this must return
+// "" rather than a guessed path that would override espeak-rs's own working
+// fallback chain with a broken one.
+func TestEspeakNgDataDirAbsentByDefault(t *testing.T) {
+	if got := espeakNgDataDir(); got != "" {
+		t.Errorf("espeakNgDataDir() = %q, want \"\" when nothing is bundled", got)
+	}
+}
+
+// TestEspeakNgDataDirFoundNextToBinary covers the packaged case release.yml
+// produces: a real directory named espeak-ng-data sitting next to the binary.
+func TestEspeakNgDataDirFoundNextToBinary(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Skipf("os.Executable(): %v", err)
+	}
+	dir := filepath.Join(filepath.Dir(exe), "espeak-ng-data")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Skipf("cannot write next to the test binary: %v", err)
+	}
+	defer os.RemoveAll(dir)
+
+	if got := espeakNgDataDir(); got != dir {
+		t.Errorf("espeakNgDataDir() = %q, want %q", got, dir)
 	}
 }

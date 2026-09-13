@@ -8,8 +8,13 @@ This repository contains two coupled applications:
 `rust/` is a third tree, coupled to `backend/` rather than standalone: `aether-sys`
 is a small Rust binary the backend spawns as a supervised child process and
 talks to over gRPC to do the OS work that can no longer safely live in-process
-(app launching today). `backend/sys/client.go` is the Go side of that seam, and
-`proto/aether_sys.proto` is the contract both languages implement against.
+(app launching, and now push-to-talk voice — the hotkey listener, microphone
+capture, local speech-to-text and text-to-speech, and the one-time speech-model
+download, in `hotkey/`, `capture.rs`, `stt.rs`, `tts.rs` and `models.rs`).
+`backend/sys/client.go` is the Go side of that seam, and `proto/aether_sys.proto`
+is the contract both languages implement against. All of this stays inside
+`rust/`, which `aether-rust` already owns in full — no directory is newly
+contested.
 
 `python/` is a fourth tree, but not another coupled application: it trains
 `backend/classifier/model.json` offline and ships nothing. Aether runs with no
