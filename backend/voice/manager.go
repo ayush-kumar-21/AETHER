@@ -22,6 +22,10 @@ type Manager struct {
 	submit  func(string)
 	ask     func(string) bool
 	dataDir string
+	// emit reaches the frontend directly, unlike WrapEmit's wrapped `next`:
+	// runAwaitLoop runs on its own goroutine, outside any request that would
+	// hand it a Response to intercept, so it needs its own way to speak.
+	emit func(protocol.Event)
 
 	mu      sync.Mutex
 	enabled bool
@@ -31,8 +35,8 @@ type Manager struct {
 	spoken   bool // true only while the in-flight task arrived by voice
 }
 
-func NewManager(client pb.VoiceClient, submit func(string), ask func(string) bool, dataDir string) *Manager {
-	return &Manager{client: client, submit: submit, ask: ask, dataDir: dataDir}
+func NewManager(client pb.VoiceClient, submit func(string), ask func(string) bool, dataDir string, emit func(protocol.Event)) *Manager {
+	return &Manager{client: client, submit: submit, ask: ask, dataDir: dataDir, emit: emit}
 }
 
 // Enable asks for consent, downloads the models if needed, and starts the
@@ -83,10 +87,20 @@ func (m *Manager) Disable() {
 
 func (m *Manager) runAwaitLoop(ctx context.Context) {
 	for ctx.Err() == nil {
+		// Listening spans the whole blocking call below, which is both
+		// "waiting for the hotkey" and "actively recording" — AwaitUtterance
+		// is a single unary RPC with nothing emitted in between, so Go has no
+		// way to tell those two states apart. A precise "recording now"
+		// signal needs AwaitUtterance turned into a server-streaming RPC (a
+		// proto/Rust/Go change deliberately out of scope here); until then
+		// this is "recording-or-waiting," not "recording now," and the
+		// frontend must not be read as promising more precision than that.
+		m.emit(protocol.Listening(true))
 		resp, err := m.client.AwaitUtterance(ctx, &pb.AwaitRequest{
 			Chord:         config.VoiceHotkey,
 			MaxDurationMs: config.VoiceMaxUtterance.Milliseconds(),
 		})
+		m.emit(protocol.Listening(false))
 		if err != nil {
 			if ctx.Err() != nil {
 				return

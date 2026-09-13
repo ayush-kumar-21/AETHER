@@ -187,6 +187,42 @@ void main() {
             'outgrow');
   });
 
+  testWidgets('listening and busy are visually distinct, not conflated',
+      (WidgetTester tester) async {
+    // Regression: AwaitUtterance's blocking call emits nothing on the wire
+    // while it is in flight, so the only signal Flutter ever gets for
+    // "recording" is the dedicated `listening` event — reusing `busy` for it
+    // produced no visible feedback at all while actually recording. This
+    // guards against silently folding the two back into one flag/colour.
+    await pumpBar(tester);
+
+    Color? micColor() => tester
+        .widget<IconButton>(find.ancestor(
+          of: find.byIcon(Icons.mic_off_rounded).evaluate().isNotEmpty
+              ? find.byIcon(Icons.mic_off_rounded)
+              : find.byIcon(Icons.mic_rounded),
+          matching: find.byType(IconButton),
+        ))
+        .color;
+
+    final Color idle = micColor()!;
+
+    backend.emit(<String, dynamic>{'event': 'listening', 'value': true});
+    await tester.pump();
+    final Color listening = micColor()!;
+    expect(listening, isNot(equals(idle)),
+        reason: 'listening=true must change the indicator from its idle state');
+
+    backend.emit(<String, dynamic>{'event': 'listening', 'value': false});
+    backend.emit(<String, dynamic>{'event': 'busy', 'value': true});
+    await tester.pump();
+    final Color busy = micColor()!;
+    expect(busy, isNot(equals(listening)),
+        reason: 'busy (processing a task) must not look identical to '
+            'listening (recording an utterance) — that is the bug this '
+            'indicator exists to fix');
+  });
+
   testWidgets('a progress bar tells the window it appeared',
       (WidgetTester tester) async {
     await pumpBar(tester);

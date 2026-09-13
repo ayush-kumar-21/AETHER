@@ -52,6 +52,7 @@ const (
 	EventFinished       = "finished"
 	EventError          = "error"
 	EventPong           = "pong"
+	EventListening      = "listening"
 )
 
 // Event is one message to the frontend.
@@ -106,6 +107,12 @@ func Ready(models map[string]string, hasToken bool) Event {
 // the frontend can drive its own state without having to infer it from the
 // other events.
 func Busy(v bool) Event { return Event{Event: EventBusy, Value: v} }
+
+// Listening drives the voice indicator around one call to AwaitUtterance.
+//
+// It has no worker signal behind it, same as Busy — emitted around a call's
+// lifetime so the frontend does not have to infer it from other events.
+func Listening(v bool) Event { return Event{Event: EventListening, Value: v} }
 
 // Progress is 0-100. The frontend shows a bar only while this is present.
 func Progress(pct int) Event { return Event{Event: EventProgress, Value: pct} }

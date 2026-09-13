@@ -103,6 +103,12 @@ class CommandBarState extends State<CommandBar> with TickerProviderStateMixin {
   int? _progress;
   String _placeholder = kDefaultPlaceholder;
   bool _voiceEnabled = false;
+  /// True for the whole "recording-or-waiting" span the `listening` event
+  /// covers — see the case in `_onEvent`. Deliberately a separate flag from
+  /// `_busy`: they can each be true while the other is false (mid-utterance
+  /// nothing else is busy; mid-task nothing is listening), and folding them
+  /// into one flag is exactly the bug this indicator exists to fix.
+  bool _listening = false;
 
   /// Endpoints of the height spring, and where it currently is.
   ///
@@ -247,6 +253,15 @@ class CommandBarState extends State<CommandBar> with TickerProviderStateMixin {
     switch (name) {
       case 'busy':
         _setBusy(event['value'] as bool? ?? false);
+
+      case 'listening':
+        // Go's AwaitUtterance is one blocking unary call with nothing
+        // emitted mid-flight, so this actually spans "waiting for the
+        // hotkey" AND "actively recording" as a single state — see
+        // backend/voice/manager.go's runAwaitLoop. It is not a precise
+        // "recording now" signal; that needs AwaitUtterance turned into a
+        // streaming RPC, which is a separate, larger change.
+        setState(() => _listening = event['value'] as bool? ?? false);
 
       case 'progress':
         // The bar is conditional, so the first non-null progress adds ~21pt to
@@ -619,11 +634,13 @@ class CommandBarState extends State<CommandBar> with TickerProviderStateMixin {
         IconButton(
           onPressed: _toggleVoice,
           icon: Icon(_voiceEnabled ? Icons.mic_rounded : Icons.mic_off_rounded, size: 15),
-          // The accent colour doubles as "listening" while a voice command is
-          // in flight, reusing `busy` — see `_onEvent`'s `busy` case — rather
-          // than inventing a second in-flight signal the backend does not
-          // send.
-          color: _voiceEnabled ? _scheme.accent : _scheme.hint,
+          // `_listening` (recording-or-waiting for the hotkey) gets its own
+          // colour — the highlight pink — distinct from `_busy`'s accent
+          // violet on the orb, so a user holding the hotkey mid-sentence
+          // does not read the bar as "processing a task" when it is not.
+          color: _listening
+              ? _scheme.highlight
+              : (_voiceEnabled ? _scheme.accent : _scheme.hint),
           tooltip: _voiceEnabled ? 'Voice on — click to disable' : 'Voice off — click to enable',
           splashRadius: 15,
           constraints: const BoxConstraints.tightFor(width: 26, height: 26),

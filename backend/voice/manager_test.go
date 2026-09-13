@@ -2,6 +2,7 @@ package voice
 
 import (
 	"context"
+	"sync"
 	"testing"
 
 	"google.golang.org/grpc"
@@ -52,7 +53,7 @@ func TestEnableAsksForConfirmationBeforeDownloading(t *testing.T) {
 	m := NewManager(&fakeVoiceClient{}, func(string) {}, func(summary string) bool {
 		asked = summary
 		return true
-	}, t.TempDir())
+	}, t.TempDir(), func(protocol.Event) {})
 
 	if err := m.Enable(context.Background()); err != nil {
 		t.Fatalf("Enable: %v", err)
@@ -65,17 +66,56 @@ func TestEnableAsksForConfirmationBeforeDownloading(t *testing.T) {
 
 func TestEnableDoesNothingWithoutConsent(t *testing.T) {
 	client := &fakeVoiceClient{}
-	m := NewManager(client, func(string) {}, func(string) bool { return false }, t.TempDir())
+	m := NewManager(client, func(string) {}, func(string) bool { return false }, t.TempDir(), func(protocol.Event) {})
 
 	if err := m.Enable(context.Background()); err == nil {
 		t.Error("Enable must fail when the user declines the download")
 	}
 }
 
+func TestRunAwaitLoopEmitsListeningAroundEachCall(t *testing.T) {
+	var mu sync.Mutex
+	var events []protocol.Event
+	started := make(chan struct{})
+	var once sync.Once
+	client := &fakeVoiceClient{}
+	m := NewManager(client, func(string) {}, func(string) bool { return true }, t.TempDir(), func(e protocol.Event) {
+		mu.Lock()
+		events = append(events, e)
+		mu.Unlock()
+		once.Do(func() { close(started) })
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		m.runAwaitLoop(ctx)
+		close(done)
+	}()
+	// Wait for the loop to actually reach the blocking call (signalled by its
+	// "listening true" emit) before cancelling — cancelling first races
+	// ctx.Err() at the top of the loop and can skip the body entirely.
+	<-started
+	cancel()
+	<-done
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(events) != 2 {
+		t.Fatalf("got %d events, want 2 (listening true, listening false); events=%+v", len(events), events)
+	}
+	if events[0].Event != protocol.EventListening || events[0].Value != true {
+		t.Errorf("first event = %+v, want listening=true", events[0])
+	}
+	if events[1].Event != protocol.EventListening || events[1].Value != false {
+		t.Errorf("second event = %+v, want listening=false", events[1])
+	}
+}
+
 func TestWrapEmitSpeaksOnlyWhenTheLastTaskArrivedByVoice(t *testing.T) {
 	var forwarded []protocol.Event
 	client := &fakeVoiceClient{}
-	m := NewManager(client, func(string) {}, func(string) bool { return true }, t.TempDir())
+	m := NewManager(client, func(string) {}, func(string) bool { return true }, t.TempDir(), func(protocol.Event) {})
 	wrapped := m.WrapEmit(func(e protocol.Event) { forwarded = append(forwarded, e) })
 
 	// A response with no preceding voice-sourced Submit must not speak.
