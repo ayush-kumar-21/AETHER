@@ -14,9 +14,21 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 /// One decoded event from the backend. `event` names it; the rest is payload.
 typedef AetherEvent = Map<String, dynamic>;
+
+/// A `response` event may carry a spoken reply as base64 in `audio`
+/// (`audio_format` names its encoding, e.g. `wav`). Decoded lazily rather than
+/// eagerly on every event, since most events never carry audio.
+extension AetherEventAudio on AetherEvent {
+  Uint8List? get audioBytes {
+    final String? encoded = this['audio'] as String?;
+    if (encoded == null || encoded.isEmpty) return null;
+    return base64Decode(encoded);
+  }
+}
 
 class AetherBackend {
   AetherBackend();
@@ -185,6 +197,10 @@ class AetherBackend {
       _send(<String, dynamic>{'cmd': 'confirm', 'approved': approved});
 
   void cancel() => _send(<String, dynamic>{'cmd': 'cancel'});
+
+  void enableVoice() => _send(<String, dynamic>{'cmd': 'voice_enable'});
+
+  void disableVoice() => _send(<String, dynamic>{'cmd': 'voice_disable'});
 
   Future<void> dispose() async {
     final Process? process = _process;

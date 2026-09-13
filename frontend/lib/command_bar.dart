@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/physics.dart';
 import 'package:flutter/services.dart';
@@ -80,6 +81,7 @@ class CommandBarState extends State<CommandBar> with TickerProviderStateMixin {
 
   late final AnimationController _pulse;
   late final AnimationController _bounce;
+  final AudioPlayer _voicePlayer = AudioPlayer();
 
   StreamSubscription<AetherEvent>? _subscription;
 
@@ -100,6 +102,7 @@ class CommandBarState extends State<CommandBar> with TickerProviderStateMixin {
   String? _statusRole;
   int? _progress;
   String _placeholder = kDefaultPlaceholder;
+  bool _voiceEnabled = false;
 
   /// Endpoints of the height spring, and where it currently is.
   ///
@@ -140,6 +143,7 @@ class CommandBarState extends State<CommandBar> with TickerProviderStateMixin {
   void dispose() {
     _subscription?.cancel();
     unawaited(_backend.dispose());
+    unawaited(_voicePlayer.dispose());
     _pulse.dispose();
     _bounce.dispose();
     _input.dispose();
@@ -256,6 +260,10 @@ class CommandBarState extends State<CommandBar> with TickerProviderStateMixin {
 
       case 'response':
         _setStatus(text, null);
+        final Uint8List? audio = event.audioBytes;
+        if (audio != null) {
+          unawaited(_voicePlayer.play(BytesSource(audio)));
+        }
 
       case 'hide_window':
         // Automation hides the bar so it stays out of its own screenshots.
@@ -439,6 +447,19 @@ class CommandBarState extends State<CommandBar> with TickerProviderStateMixin {
 
   void exitApp() => SystemNavigator.pop();
 
+  /// Toggle the backend's background push-to-talk listening loop. Purely an
+  /// on/off switch — it never itself submits a task, that still only happens
+  /// through the text field (or, once the hotkey fires, the backend's own
+  /// `submit`).
+  void _toggleVoice() {
+    setState(() => _voiceEnabled = !_voiceEnabled);
+    if (_voiceEnabled) {
+      _backend.enableVoice();
+    } else {
+      _backend.disableVoice();
+    }
+  }
+
   /// Seed the field with the opening words of a task and hand it to the user.
   ///
   /// Called by the shell when a skill card is picked. The caret is parked at
@@ -593,6 +614,20 @@ class CommandBarState extends State<CommandBar> with TickerProviderStateMixin {
         Text(
           '↵  run     esc  close',
           style: serif(10, letterSpacing: 10 * 0.06, color: _scheme.hint),
+        ),
+        const SizedBox(width: kSpaceSm),
+        IconButton(
+          onPressed: _toggleVoice,
+          icon: Icon(_voiceEnabled ? Icons.mic_rounded : Icons.mic_off_rounded, size: 15),
+          // The accent colour doubles as "listening" while a voice command is
+          // in flight, reusing `busy` — see `_onEvent`'s `busy` case — rather
+          // than inventing a second in-flight signal the backend does not
+          // send.
+          color: _voiceEnabled ? _scheme.accent : _scheme.hint,
+          tooltip: _voiceEnabled ? 'Voice on — click to disable' : 'Voice off — click to enable',
+          splashRadius: 15,
+          constraints: const BoxConstraints.tightFor(width: 26, height: 26),
+          padding: EdgeInsets.zero,
         ),
         if (widget.onOpenApp != null) ...<Widget>[
           const SizedBox(width: kSpaceSm),

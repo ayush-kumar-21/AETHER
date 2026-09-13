@@ -36,6 +36,8 @@
 	<string>Aether sends messages and looks up contacts on your behalf.</string>
 	<key>NSDesktopFolderUsageDescription</key>
 	<string>Aether reads the screen to decide what to do next.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Aether uses the microphone only while you hold the push-to-talk key, to turn what you say into a command.</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<!-- The merged UI/platform thread (Flutter's new macOS default) blocks the
