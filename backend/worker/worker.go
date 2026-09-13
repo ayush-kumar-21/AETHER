@@ -217,11 +217,14 @@ func (w *Worker) Busy() bool {
 // kill-switch hotkey against the same one the worker runs steps through.
 func (w *Worker) Dispatcher() *dispatch.Dispatcher { return w.dispatch }
 
-// Submit runs task, unless one is already running.
-func (w *Worker) Submit(task string) {
+// Submit runs task, unless one is already running. It reports whether the
+// task was actually started — false means it was refused because one was
+// already in flight, which callers that need to react to refusal (voice, so
+// it doesn't misattribute a later reply to the refused utterance) must check.
+func (w *Worker) Submit(task string) bool {
 	task = strings.TrimSpace(task)
 	if task == "" {
-		return
+		return false
 	}
 
 	w.mu.Lock()
@@ -231,13 +234,14 @@ func (w *Worker) Submit(task string) {
 		// a screen the first one has since changed, and the user is still
 		// watching the first — they can ask again when it lands.
 		w.emit(protocol.Status("Still finishing the last task — one moment."))
-		return
+		return false
 	}
 	w.running = true
 	w.mu.Unlock()
 
 	w.emit(protocol.Busy(true))
 	go w.run(task)
+	return true
 }
 
 // Cancel interrupts the running task, if there is one.

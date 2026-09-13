@@ -150,7 +150,7 @@ func main() {
 		log.Printf("[aether] could not resolve the data directory (%v) — "+
 			"continuing without voice.", err)
 	} else {
-		voiceMgr = voice.NewManager(side.Voice(), w.Submit, w.AskConfirmation, dir, emit)
+		voiceMgr = voice.NewManager(side, w.Submit, w.AskConfirmation, dir, emit)
 		w.SetEmit(voiceMgr.WrapEmit(emit))
 	}
 

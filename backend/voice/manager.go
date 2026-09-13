@@ -11,15 +11,32 @@ import (
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	"github.com/azuredrive/aether/backend/config"
 	"github.com/azuredrive/aether/backend/protocol"
 	"github.com/azuredrive/aether/backend/sys/pb"
 )
 
+// sidecar is the slice of sys.Sidecar Manager needs: a fresh voice client on
+// every call, so a sidecar restart (a new gRPC connection under the hood) is
+// picked up automatically instead of Manager being bound forever to a client
+// built from a connection that no longer exists.
+type sidecar interface {
+	Voice() pb.VoiceClient
+}
+
+// awaitErrBackoff is how long runAwaitLoop pauses after an AwaitUtterance
+// error before retrying. A recurring error (e.g. a stale connection) would
+// otherwise spin the loop at full CPU, flooding the log and emitting
+// Listening(true)/Listening(false) pairs thousands of times a second. Two
+// seconds is long enough to stop that, short enough that voice recovers
+// quickly once the underlying problem (e.g. a sidecar restart) clears.
+const awaitErrBackoff = 2 * time.Second
+
 type Manager struct {
-	client  pb.VoiceClient
-	submit  func(string)
+	side    sidecar
+	submit  func(string) bool
 	ask     func(string) bool
 	dataDir string
 	// emit reaches the frontend directly, unlike WrapEmit's wrapped `next`:
@@ -35,8 +52,8 @@ type Manager struct {
 	spoken   bool // true only while the in-flight task arrived by voice
 }
 
-func NewManager(client pb.VoiceClient, submit func(string), ask func(string) bool, dataDir string, emit func(protocol.Event)) *Manager {
-	return &Manager{client: client, submit: submit, ask: ask, dataDir: dataDir, emit: emit}
+func NewManager(side sidecar, submit func(string) bool, ask func(string) bool, dataDir string, emit func(protocol.Event)) *Manager {
+	return &Manager{side: side, submit: submit, ask: ask, dataDir: dataDir, emit: emit}
 }
 
 // Enable asks for consent, downloads the models if needed, and starts the
@@ -49,7 +66,13 @@ func (m *Manager) Enable(ctx context.Context) error {
 		return fmt.Errorf("voice: download declined")
 	}
 
-	stream, err := m.client.EnsureVoiceModels(ctx, &pb.Empty{})
+	// A value captured once, unlike runAwaitLoop's per-attempt lookup: a
+	// sidecar restart mid-download is a rare edge case, and this call is a
+	// single stream rather than a loop that could ever pick up a later
+	// reconnect anyway.
+	client := m.side.Voice()
+
+	stream, err := client.EnsureVoiceModels(ctx, &pb.Empty{})
 	if err != nil {
 		return fmt.Errorf("voice: %w", err)
 	}
@@ -64,6 +87,11 @@ func (m *Manager) Enable(ctx context.Context) error {
 		if progress.GetDone() {
 			break
 		}
+		pct := 0
+		if total := progress.GetBytesTotal(); total > 0 {
+			pct = int(progress.GetBytesDone() * 100 / total)
+		}
+		m.emit(protocol.Progress(pct))
 	}
 
 	runCtx, cancel := context.WithCancel(ctx)
@@ -96,7 +124,12 @@ func (m *Manager) runAwaitLoop(ctx context.Context) {
 		// this is "recording-or-waiting," not "recording now," and the
 		// frontend must not be read as promising more precision than that.
 		m.emit(protocol.Listening(true))
-		resp, err := m.client.AwaitUtterance(ctx, &pb.AwaitRequest{
+		// Looked up fresh on every attempt, not captured once: if the sidecar
+		// restarts (it does this automatically on crash), s.conn is replaced
+		// and a client captured earlier would be bound to the old, dead
+		// connection forever. Voice() itself is cheap — it just wraps the
+		// current conn.
+		resp, err := m.side.Voice().AwaitUtterance(ctx, &pb.AwaitRequest{
 			Chord:         config.VoiceHotkey,
 			MaxDurationMs: config.VoiceMaxUtterance.Milliseconds(),
 		})
@@ -106,16 +139,29 @@ func (m *Manager) runAwaitLoop(ctx context.Context) {
 				return
 			}
 			log.Printf("[aether] voice: AwaitUtterance: %v", err)
+			// See awaitErrBackoff's doc comment: without this, a persistent
+			// error spins the loop at full speed instead of degrading to
+			// occasional retries.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(awaitErrBackoff):
+			}
 			continue
 		}
 		text := resp.GetText()
 		if text == "" {
 			continue
 		}
-		m.spokenMu.Lock()
-		m.spoken = true
-		m.spokenMu.Unlock()
-		m.submit(text)
+		// Only armed when submit actually accepts the task — Submit refuses
+		// (and returns false) while another task is still running, and if
+		// that happens the flag must not be left set for whatever unrelated
+		// task's response comes through next.
+		if m.submit(text) {
+			m.spokenMu.Lock()
+			m.spoken = true
+			m.spokenMu.Unlock()
+		}
 	}
 }
 
@@ -139,7 +185,15 @@ func (m *Manager) WrapEmit(next func(protocol.Event)) func(protocol.Event) {
 			return
 		}
 
-		audio, err := m.client.Speak(context.Background(), &pb.SpeakRequest{Text: e.Text})
+		// Bounded: this runs inline on the worker's own event-emission path
+		// (w.emit calls straight into this closure), so an unbounded Speak
+		// call would hang the response — and the finished event after it —
+		// until the whole backend is restarted. TTS of a short reply is
+		// normally sub-second; 5s is generous room above that without letting
+		// a hung sidecar freeze the command bar for long.
+		speakCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		audio, err := m.side.Voice().Speak(speakCtx, &pb.SpeakRequest{Text: e.Text})
+		cancel()
 		if err != nil {
 			log.Printf("[aether] voice: Speak: %v", err)
 			next(e)
