@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,7 +21,14 @@ import (
 // contract, so everything below tests the real supervisor.
 func buildFake(t *testing.T) string {
 	t.Helper()
-	out := filepath.Join(t.TempDir(), "fakesidecar")
+	name := "fakesidecar"
+	if runtime.GOOS == "windows" {
+		// Windows resolves an exec by its literal file name — an absolute
+		// path with no extension is never found, unlike on Unix where the
+		// executable bit is what matters.
+		name += ".exe"
+	}
+	out := filepath.Join(t.TempDir(), name)
 	cmd := exec.Command("go", "build", "-o", out, "./internal/fakesidecar")
 	if combined, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build fake sidecar: %v\n%s", err, combined)

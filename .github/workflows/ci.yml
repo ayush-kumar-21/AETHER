@@ -113,7 +113,7 @@ jobs:
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libx11-dev
+        run: sudo apt-get update && sudo apt-get install -y libx11-dev libasound2-dev libclang-dev
 
       - name: Build the sidecar so the timing guard is not vacuous
         working-directory: rust
@@ -260,11 +260,23 @@ jobs:
       - name: Regenerate and diff
         run: |
           PATH="$PATH:$(go env GOPATH)/bin" ./run.sh proto
-          if ! git diff --quiet -- backend/sys/pb; then
-            echo "::error::backend/sys/pb is stale — run ./run.sh proto and commit"
-            git diff -- backend/sys/pb
-            exit 1
-          fi
+          # protoc-gen-go stamps the exact protoc version into a header
+          # comment, which differs between whatever generated the committed
+          # file and whatever apt-get happens to install here — a real
+          # difference, but not a stale contract. Strip that one line from
+          # both sides before diffing, so this check gates on the generated
+          # code, not on which protoc binary a machine happened to have.
+          strip_version() { grep -v -E '^//[[:space:]]*-?[[:space:]]*protoc[[:space:]]+v' "$1"; }
+          stale=0
+          for generated in backend/sys/pb/*.pb.go; do
+            committed=$(git show "HEAD:$generated")
+            if ! diff -q <(strip_version "$generated") <(echo "$committed" | strip_version /dev/stdin) > /dev/null; then
+              echo "::error::$generated is stale — run ./run.sh proto and commit"
+              diff <(echo "$committed" | strip_version /dev/stdin) <(strip_version "$generated") || true
+              stale=1
+            fi
+          done
+          exit $stale
 
   frontend:
     name: Frontend (Flutter)

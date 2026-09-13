@@ -1,0 +1,9 @@
+# TestFoldFixtureIsCurrent (backend/sys/fold_fixture_test.go) compares this
+# file byte-for-byte against Go's freshly re-encoded JSON, which always emits
+# LF. Without this, a Windows checkout with core.autocrlf converts the
+# committed file to CRLF and the comparison fails on line endings alone,
+# never on actual content — a real bug, first caught on windows-latest CI.
+rust/aether-sys/testdata/fold.json text eol=lf
+
+# A real WAV fixture, not text — never let autocrlf anywhere near it.
+rust/aether-sys/testdata/hello.wav binary

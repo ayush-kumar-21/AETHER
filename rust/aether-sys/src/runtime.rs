@@ -8,7 +8,12 @@
 //! property a Unix socket does, which a loopback TCP port would not.
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+// Only the Unix serve() resolves a models directory this way; on Windows the
+// import would be unused and clippy's -D warnings turns that into a build
+// failure, so it travels with the code that actually needs it.
+#[cfg(unix)]
+use std::path::PathBuf;
 
 #[cfg(unix)]
 pub async fn serve(

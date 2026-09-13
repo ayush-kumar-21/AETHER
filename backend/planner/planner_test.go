@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -26,7 +27,14 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 
-	bin := filepath.Join(dir, "fakesidecar")
+	name := "fakesidecar"
+	if runtime.GOOS == "windows" {
+		// Windows resolves an exec by its literal file name — an absolute
+		// path with no extension is never found, unlike on Unix where the
+		// executable bit is what matters.
+		name += ".exe"
+	}
+	bin := filepath.Join(dir, name)
 	build := exec.Command("go", "build", "-o", bin, "../sys/internal/fakesidecar")
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "planner: build fake sidecar: %v\n%s\n", err, out)

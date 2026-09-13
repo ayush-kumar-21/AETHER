@@ -55,11 +55,15 @@ pub fn record_until(
             move |err| eprintln!("aether-sys: capture stream error: {err}"),
             None,
         )
-        .map_err(|e| CaptureError::Failed(e.to_string()))?;
+        .map_err(|e| match e {
+            cpal::BuildStreamError::DeviceNotAvailable => CaptureError::NoInputDevice,
+            other => CaptureError::Failed(other.to_string()),
+        })?;
 
-    stream
-        .play()
-        .map_err(|e| CaptureError::Failed(e.to_string()))?;
+    stream.play().map_err(|e| match e {
+        cpal::PlayStreamError::DeviceNotAvailable => CaptureError::NoInputDevice,
+        other => CaptureError::Failed(other.to_string()),
+    })?;
 
     let start = Instant::now();
     // Blocking recv with a poll against max_duration: oneshot has no
@@ -96,9 +100,7 @@ pub fn record_until(
 /// Prefer a config that offers 16kHz natively; fall back to the device's
 /// default config (whatever rate that is) and resample after the fact.
 fn pick_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, CaptureError> {
-    let ranges = device
-        .supported_input_configs()
-        .map_err(|e| CaptureError::Failed(e.to_string()))?;
+    let ranges = device.supported_input_configs().map_err(config_error)?;
 
     for range in ranges {
         if range.min_sample_rate().0 <= TARGET_RATE && TARGET_RATE <= range.max_sample_rate().0 {
@@ -106,9 +108,28 @@ fn pick_config(device: &cpal::Device) -> Result<cpal::SupportedStreamConfig, Cap
         }
     }
 
-    device
-        .default_input_config()
-        .map_err(|e| CaptureError::Failed(e.to_string()))
+    device.default_input_config().map_err(default_config_error)
+}
+
+// A headless CI runner is the case this exists for: ALSA's "default"
+// pseudo-device still shows up from `default_input_device()`, but querying
+// it fails with `DeviceNotAvailable` the moment anything real is asked of
+// it. That is functionally no microphone, not a distinct failure, and a
+// caller checking for `NoInputDevice` specifically (to show a friendly "no
+// microphone found" message) should not have to also know cpal's error
+// shape to catch this case.
+fn config_error(e: cpal::SupportedStreamConfigsError) -> CaptureError {
+    match e {
+        cpal::SupportedStreamConfigsError::DeviceNotAvailable => CaptureError::NoInputDevice,
+        other => CaptureError::Failed(other.to_string()),
+    }
+}
+
+fn default_config_error(e: cpal::DefaultStreamConfigError) -> CaptureError {
+    match e {
+        cpal::DefaultStreamConfigError::DeviceNotAvailable => CaptureError::NoInputDevice,
+        other => CaptureError::Failed(other.to_string()),
+    }
 }
 
 /// Minimal linear-interpolation resampler — good enough for speech going
