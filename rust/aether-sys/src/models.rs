@@ -25,29 +25,33 @@ pub struct ModelSpec {
     pub filename: &'static str,
 }
 
-// Real values are filled in once the models are hosted; the shape below is
-// what every caller compiles against regardless of where they end up.
-// Before this ships: both sha256 placeholders and the exact Piper voice
-// choice must be replaced with real pinned values once the models are
-// actually fetched once and hashed.
+// Every digest below is real: each file was downloaded once and hashed, and
+// the two LFS-tracked ones were cross-checked against HuggingFace's own
+// `x-linked-etag` header, which for LFS objects *is* the sha256:
+//
+//   curl -sIL <url> | grep x-linked-etag
+//
+// The Piper .json is not LFS-tracked — its etag is a git blob SHA-1, not a
+// sha256 — so local `shasum -a 256` is the only thing backing that one.
+// Re-derive rather than edit by hand if a model or voice is ever swapped.
 pub const WHISPER_MODEL: ModelSpec = ModelSpec {
     name: "whisper-base.en",
     url: "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin",
-    sha256: "137c40403d78fd54d454da0f9bd998f78703390c36d4a5b9707e35eea6c76945", // placeholder — pin the real digest before shipping
+    sha256: "a03779c86df3323075f5e796cb2ce5029f00ec8869eee3fdfb897afe36c6d002",
     filename: "ggml-base.en.bin",
 };
 
 pub const PIPER_MODEL: ModelSpec = ModelSpec {
     name: "piper-voice",
     url: "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx",
-    sha256: "0000000000000000000000000000000000000000000000000000000000000000", // placeholder — pin before shipping
+    sha256: "5efe09e69902187827af646e1a6e9d269dee769f9877d17b16b1b46eeaaf019f",
     filename: "en_US-lessac-medium.onnx",
 };
 
 pub const PIPER_CONFIG: ModelSpec = ModelSpec {
     name: "piper-voice-config",
     url: "https://huggingface.co/rhasspy/piper-voices/resolve/main/en/en_US/lessac/medium/en_US-lessac-medium.onnx.json",
-    sha256: "0000000000000000000000000000000000000000000000000000000000000000", // placeholder — pin before shipping
+    sha256: "efe19c417bed055f2d69908248c6ba650fa135bc868b0e6abb3da181dab690a0",
     filename: "en_US-lessac-medium.onnx.json",
 };
 
@@ -128,6 +132,29 @@ mod tests {
     use tempfile::tempdir;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpListener;
+
+    /// The digests pinned above are the only thing standing between a corrupt
+    /// or swapped download and the inference code, and a wrong one bricks voice
+    /// for everyone with a `ChecksumMismatch` that looks like a network fault.
+    /// All three were wrong once already, so check them against the real files
+    /// rather than trusting that a 64-character hex string is the right one.
+    #[test]
+    fn every_pinned_digest_matches_the_real_file() {
+        let specs = [&WHISPER_MODEL, &PIPER_MODEL, &PIPER_CONFIG];
+        let Some(base) = crate::testing::voice_models(&specs.map(|s| s.filename)) else {
+            return;
+        };
+
+        for spec in specs {
+            let bytes = std::fs::read(base.join(spec.filename)).expect("read model");
+            assert_eq!(
+                sha256_of(&bytes),
+                spec.sha256,
+                "pinned digest for {} does not match the file on disk",
+                spec.name
+            );
+        }
+    }
 
     // `reqwest::get` (this version, with the `stream` feature) refuses
     // `file://` URLs outright ("builder error for url") rather than reading

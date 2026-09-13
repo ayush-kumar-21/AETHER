@@ -74,13 +74,10 @@ mod tests {
 
     #[test]
     fn transcribes_a_real_short_utterance() {
-        let model = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../.voice-models-test/ggml-base.en.bin"); // populated once, see Step 2 note
-        if !model.exists() {
-            eprintln!("skipping: no whisper model at {model:?} — see stt.rs test setup note");
+        let Some(base) = crate::testing::voice_models(&["ggml-base.en.bin"]) else {
             return;
-        }
-        let transcriber = Transcriber::load(&model).expect("load");
+        };
+        let transcriber = Transcriber::load(&base.join("ggml-base.en.bin")).expect("load");
 
         let wav = hound::WavReader::open("testdata/hello.wav").expect("open fixture");
         let pcm: Vec<i16> = wav.into_samples::<i16>().map(|s| s.unwrap()).collect();
