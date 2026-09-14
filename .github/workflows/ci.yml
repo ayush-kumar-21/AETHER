@@ -126,8 +126,21 @@ jobs:
         if: runner.os == 'Linux'
         run: go test -race -coverprofile=coverage.out ./...
 
+      # TEMPORARY DIAGNOSTIC — TestTheRealSidecarListsInstalledApps fails
+      # with a gRPC RST_STREAM/PROTOCOL_ERROR against the real aether-sys
+      # binary on windows-latest specifically (production code on both
+      # sides: transport_windows.go's named pipe is already correct, and
+      # this test touches nothing fixed so far in this branch). RUST_LOG
+      # turns on tonic/h2 tracing in the spawned server; the child inherits
+      # it via SidecarOptions' os.Environ()-based Env. GRPC_GO_LOG_* turns
+      # on the client-side gRPC library's own logging. Revert once the
+      # failing frame/step is identified.
       - name: Run tests
         if: runner.os != 'Linux'
+        env:
+          RUST_LOG: tonic=trace,h2=trace
+          GRPC_GO_LOG_VERBOSITY_LEVEL: "99"
+          GRPC_GO_LOG_SEVERITY_LEVEL: info
         run: go test ./...
 
       - name: The fold fixture matches Go
