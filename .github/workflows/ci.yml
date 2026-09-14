@@ -238,7 +238,23 @@ jobs:
       # models on every run, so these report SKIP here by design. They are
       # exercised locally, once, after a real `models::ensure` run.
       - name: Test
+        if: runner.os != 'Windows'
         run: cargo test
+
+      # TEMPORARY DIAGNOSTIC — windows-latest crashes with
+      # STATUS_ACCESS_VIOLATION partway through the suite (first seen in
+      # run 34773942727), and cargo's default parallel test execution makes
+      # it impossible to tell which test from the interleaved pass/fail
+      # output alone. --test-threads=1 serializes execution so the crash
+      # lands right after the last test that printed "ok", and
+      # RUST_BACKTRACE=full asks for whatever native frames are available
+      # across the FFI boundary (whisper-rs/ort/espeak-rs are the suspects).
+      # Revert to the plain `cargo test` above once the crash is identified.
+      - name: Test (Windows, serialized, with a backtrace)
+        if: runner.os == 'Windows'
+        env:
+          RUST_BACKTRACE: full
+        run: cargo test -- --test-threads=1
 
       - name: Build release binary
         run: cargo build --release
