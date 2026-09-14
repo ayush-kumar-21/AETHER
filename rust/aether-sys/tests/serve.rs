@@ -26,10 +26,30 @@ fn binary() -> std::path::PathBuf {
     path
 }
 
+/// The `--socket` argument for a tempdir-scoped test instance, mirroring
+/// `backend/sys/transport_{unix,windows}.go`'s own `sidecarAddr`: a real
+/// filesystem path on unix, a named-pipe name on Windows. Passing a
+/// filesystem path as `--socket` on Windows is what produced `os error 123`
+/// ("The filename, directory name, or volume label syntax is incorrect") —
+/// `runtime::serve`'s Windows half expects a pipe name, never a path, so this
+/// has to branch the same way the real Go caller already does.
+#[cfg(unix)]
+fn socket_addr(dir: &std::path::Path) -> std::path::PathBuf {
+    dir.join("aether.sock")
+}
+
+#[cfg(windows)]
+fn socket_addr(dir: &std::path::Path) -> String {
+    format!(
+        r"\\.\pipe\aether-sys-test-{}",
+        dir.file_name().unwrap().to_string_lossy()
+    )
+}
+
 #[test]
 fn announces_ready_then_serves_and_exits_cleanly() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let socket = dir.path().join("aether.sock");
+    let socket = socket_addr(dir.path());
 
     let mut child = Command::new(binary())
         .arg("--socket")
@@ -47,6 +67,9 @@ fn announces_ready_then_serves_and_exits_cleanly() {
         "the readiness handshake is a contract with Go"
     );
 
+    // A named pipe is not a filesystem entry `Path::exists()` can see —
+    // only the unix half's socket is a real file to check for.
+    #[cfg(unix)]
     assert!(
         socket.exists(),
         "the socket must exist once ready is printed"
@@ -81,7 +104,7 @@ fn refuses_to_start_without_a_socket_path() {
 #[cfg(unix)]
 fn serves_health_check_and_shuts_down_cleanly_on_sigterm() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let socket = dir.path().join("aether.sock");
+    let socket = socket_addr(dir.path());
 
     let mut child = Command::new(binary())
         .arg("--socket")
@@ -140,10 +163,15 @@ fn serves_health_check_and_shuts_down_cleanly_on_sigterm() {
     );
 }
 
+// Unix-only: "a stale file sitting at the socket path" is specifically a
+// Unix-domain-socket concern. A named pipe has no equivalent leftover-inode
+// state to clean up — it simply doesn't exist until a server creates it —
+// so there is nothing Windows-specific for this test to assert.
 #[test]
+#[cfg(unix)]
 fn removes_a_stale_socket_file() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let socket = dir.path().join("aether.sock");
+    let socket = socket_addr(dir.path());
     std::fs::write(&socket, b"stale").expect("write stale socket file");
 
     let mut child = Command::new(binary())
