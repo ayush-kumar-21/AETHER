@@ -7,6 +7,9 @@
 
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
+// Only removes_a_stale_socket_file uses this, and that test is unix-only —
+// same reasoning as runtime.rs's cfg-gated PathBuf import.
+#[cfg(unix)]
 use std::time::Duration;
 
 #[cfg(unix)]
