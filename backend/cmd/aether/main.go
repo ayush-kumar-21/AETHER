@@ -142,15 +142,14 @@ func main() {
 	// Voice needs the sidecar's Voice client, so it can only be wired up once
 	// the sidecar block above has run — and only when it actually started.
 	// Same degrade-and-continue posture as memory, shortcuts and the sidecar
-	// itself: no voice rather than a backend that refuses to start.
+	// itself: no voice rather than a backend that refuses to start. The model
+	// directory lives entirely on the Rust side, so unlike memory and
+	// shortcuts, voice has no data directory of its own to fail to resolve.
 	var voiceMgr *voice.Manager
 	if side == nil {
 		log.Print("[aether] voice unavailable — aether-sys did not start")
-	} else if dir, err := config.DataDir(); err != nil {
-		log.Printf("[aether] could not resolve the data directory (%v) — "+
-			"continuing without voice.", err)
 	} else {
-		voiceMgr = voice.NewManager(side, w.Submit, w.AskConfirmation, dir, emit)
+		voiceMgr = voice.NewManager(side, w.Submit, w.AskConfirmation, emit)
 		w.SetEmit(voiceMgr.WrapEmit(emit))
 	}
 

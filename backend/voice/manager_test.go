@@ -117,7 +117,7 @@ func TestEnableAsksForConfirmationBeforeDownloading(t *testing.T) {
 	m := NewManager(side, func(string) bool { return true }, func(summary string) bool {
 		asked = summary
 		return true
-	}, t.TempDir(), func(protocol.Event) {})
+	}, func(protocol.Event) {})
 
 	if err := m.Enable(context.Background()); err != nil {
 		t.Fatalf("Enable: %v", err)
@@ -130,7 +130,7 @@ func TestEnableAsksForConfirmationBeforeDownloading(t *testing.T) {
 
 func TestEnableDoesNothingWithoutConsent(t *testing.T) {
 	side := &fakeSidecar{client: &fakeVoiceClient{}}
-	m := NewManager(side, func(string) bool { return true }, func(string) bool { return false }, t.TempDir(), func(protocol.Event) {})
+	m := NewManager(side, func(string) bool { return true }, func(string) bool { return false }, func(protocol.Event) {})
 
 	if err := m.Enable(context.Background()); err == nil {
 		t.Error("Enable must fail when the user declines the download")
@@ -150,7 +150,7 @@ func TestEnableForwardsDownloadProgress(t *testing.T) {
 	side := &fakeSidecar{client: client}
 	var mu sync.Mutex
 	var progressEvents []protocol.Event
-	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, t.TempDir(), func(e protocol.Event) {
+	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, func(e protocol.Event) {
 		if e.Event == protocol.EventProgress {
 			mu.Lock()
 			progressEvents = append(progressEvents, e)
@@ -182,7 +182,7 @@ func TestRunAwaitLoopEmitsListeningAroundEachCall(t *testing.T) {
 	started := make(chan struct{})
 	var once sync.Once
 	side := &fakeSidecar{client: &fakeVoiceClient{}}
-	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, t.TempDir(), func(e protocol.Event) {
+	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, func(e protocol.Event) {
 		mu.Lock()
 		events = append(events, e)
 		mu.Unlock()
@@ -224,7 +224,7 @@ func TestRunAwaitLoopOnlyArmsSpokenWhenSubmitAccepts(t *testing.T) {
 		utterances: []utteranceResult{{text: "hello"}},
 	}
 	side := &fakeSidecar{client: client}
-	m := NewManager(side, func(string) bool { return false /* busy */ }, func(string) bool { return true }, t.TempDir(), func(protocol.Event) {})
+	m := NewManager(side, func(string) bool { return false /* busy */ }, func(string) bool { return true }, func(protocol.Event) {})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -259,7 +259,7 @@ func TestRunAwaitLoopArmsSpokenWhenSubmitAccepts(t *testing.T) {
 		utterances: []utteranceResult{{text: "hello"}},
 	}
 	side := &fakeSidecar{client: client}
-	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, t.TempDir(), func(protocol.Event) {})
+	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, func(protocol.Event) {})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -302,7 +302,7 @@ func TestRunAwaitLoopBacksOffOnError(t *testing.T) {
 
 	var mu sync.Mutex
 	var listeningTrueTimes []time.Time
-	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, t.TempDir(), func(e protocol.Event) {
+	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, func(e protocol.Event) {
 		if e.Event == protocol.EventListening && e.Value == true {
 			mu.Lock()
 			listeningTrueTimes = append(listeningTrueTimes, time.Now())
@@ -345,7 +345,7 @@ func TestRunAwaitLoopPicksUpReconnectedSidecarClient(t *testing.T) {
 		submitted = append(submitted, text)
 		mu.Unlock()
 		return true
-	}, func(string) bool { return true }, t.TempDir(), func(protocol.Event) {})
+	}, func(string) bool { return true }, func(protocol.Event) {})
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -388,7 +388,7 @@ func TestWrapEmitSpeaksOnlyWhenTheLastTaskArrivedByVoice(t *testing.T) {
 	var forwarded []protocol.Event
 	client := &fakeVoiceClient{}
 	side := &fakeSidecar{client: client}
-	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, t.TempDir(), func(protocol.Event) {})
+	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, func(protocol.Event) {})
 	wrapped := m.WrapEmit(func(e protocol.Event) { forwarded = append(forwarded, e) })
 
 	// A response with no preceding voice-sourced Submit must not speak.
@@ -426,7 +426,7 @@ func TestWrapEmitSpeaksOnlyWhenTheLastTaskArrivedByVoice(t *testing.T) {
 func TestWrapEmitForwardsOnSpeakTimeout(t *testing.T) {
 	client := &fakeVoiceClient{speakDelay: 10 * time.Second}
 	side := &fakeSidecar{client: client}
-	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, t.TempDir(), func(protocol.Event) {})
+	m := NewManager(side, func(string) bool { return true }, func(string) bool { return true }, func(protocol.Event) {})
 	var forwarded []protocol.Event
 	wrapped := m.WrapEmit(func(e protocol.Event) { forwarded = append(forwarded, e) })
 

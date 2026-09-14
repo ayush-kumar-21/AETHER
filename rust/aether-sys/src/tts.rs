@@ -63,9 +63,16 @@ impl Synthesizer {
     pub fn synthesize(&self, text: &str) -> Result<Vec<u8>, TtsError> {
         // Always ESPEAK before `piper`, and nothing takes them in any other
         // order, so the pair cannot deadlock.
+        //
+        // ESPEAK guards `()`, not real state, so a prior panic under it
+        // leaves nothing to actually be corrupted — recovering via
+        // into_inner() is correct and means one panicked call does not
+        // permanently break every synthesis attempt after it. `piper`'s lock
+        // below guards a real Piper session, where a panic mid-use could
+        // genuinely leave state inconsistent, so that one still fails loudly.
         let _espeak = ESPEAK
             .lock()
-            .map_err(|_| TtsError::Failed("espeak lock poisoned".into()))?;
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         let mut piper = self
             .piper
             .lock()

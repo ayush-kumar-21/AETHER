@@ -35,10 +35,9 @@ type sidecar interface {
 const awaitErrBackoff = 2 * time.Second
 
 type Manager struct {
-	side    sidecar
-	submit  func(string) bool
-	ask     func(string) bool
-	dataDir string
+	side   sidecar
+	submit func(string) bool
+	ask    func(string) bool
 	// emit reaches the frontend directly, unlike WrapEmit's wrapped `next`:
 	// runAwaitLoop runs on its own goroutine, outside any request that would
 	// hand it a Response to intercept, so it needs its own way to speak.
@@ -52,8 +51,12 @@ type Manager struct {
 	spoken   bool // true only while the in-flight task arrived by voice
 }
 
-func NewManager(side sidecar, submit func(string) bool, ask func(string) bool, dataDir string, emit func(protocol.Event)) *Manager {
-	return &Manager{side: side, submit: submit, ask: ask, dataDir: dataDir, emit: emit}
+// NewManager wires a Manager to the sidecar and the worker's task/consent
+// gates. The model directory lives entirely on the Rust side (Task 3's
+// models::model_path) — Go never reads or writes it, so there is nothing for
+// this constructor to take beyond what it actually uses.
+func NewManager(side sidecar, submit func(string) bool, ask func(string) bool, emit func(protocol.Event)) *Manager {
+	return &Manager{side: side, submit: submit, ask: ask, emit: emit}
 }
 
 // Enable asks for consent, downloads the models if needed, and starts the
