@@ -39,6 +39,15 @@ func TestTheRealSidecarListsInstalledApps(t *testing.T) {
 	}
 	defer side.Stop()
 
+	// Proves the connection itself is healthy — a tiny, fixed-size RPC —
+	// before asking for the one response in this suite large enough to span
+	// more than a single HTTP/2 frame. If Health passes and ListInstalled
+	// still fails, that narrows a Windows-only RST_STREAM to something about
+	// this specific response rather than the pipe transport in general.
+	if _, err := side.Health().Check(context.Background(), &pb.Empty{}); err != nil {
+		t.Fatalf("Health.Check on the same connection: %v", err)
+	}
+
 	apps, err := side.Apps().ListInstalled(context.Background(), &pb.Empty{})
 	if err != nil {
 		t.Fatalf("ListInstalled: %v", err)

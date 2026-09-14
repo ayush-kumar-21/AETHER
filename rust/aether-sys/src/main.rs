@@ -20,6 +20,16 @@ fn socket_arg() -> Result<PathBuf, String> {
 
 #[tokio::main]
 async fn main() -> ExitCode {
+    // tonic and h2 already emit tracing events internally; this is what lets
+    // RUST_LOG (e.g. `RUST_LOG=tonic=trace,h2=trace`) actually produce
+    // output instead of being a silent no-op. stderr only — stdout carries
+    // the `ready` handshake and nothing else may write to it, the same rule
+    // Go's own side of this protocol holds itself to.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
+        .init();
+
     let socket = match socket_arg() {
         Ok(path) => path,
         Err(message) => {

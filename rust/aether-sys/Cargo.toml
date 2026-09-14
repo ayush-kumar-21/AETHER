@@ -8,6 +8,11 @@ description = "Aether's operating-system sidecar. Spawned and supervised by the 
 [dependencies]
 tonic = "0.12"
 prost = "0.13"
+# tonic and h2 already emit tracing events internally; without a subscriber
+# they go nowhere. RUST_LOG is otherwise a silent no-op, which is exactly
+# what made the first attempt at diagnosing a Windows-only transport failure
+# produce zero output despite being set correctly.
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "time", "io-std", "io-util"] }
 tokio-stream = { version = "0.1", features = ["net"] }
 tower = "0.5"

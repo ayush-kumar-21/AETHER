@@ -136,6 +136,13 @@ func (s *Sidecar) Voice() pb.VoiceClient {
 	return pb.NewVoiceClient(s.conn)
 }
 
+// Health is the health-check service client.
+func (s *Sidecar) Health() pb.HealthClient {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return pb.NewHealthClient(s.conn)
+}
+
 // Running reports whether the child process is alive.
 //
 // Backed by a mutex-guarded bool rather than cmd.ProcessState: cmd.Wait() runs
