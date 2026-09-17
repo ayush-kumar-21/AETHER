@@ -67,9 +67,10 @@ class AetherBackend {
         executable,
         args,
         workingDirectory: cwd,
-        // The backend inherits our environment, which is how HF_TOKEN reaches
-        // it when it is set in the shell rather than in .env. Go writes its
-        // protocol lines unbuffered, so nothing else needs setting here.
+        // The backend inherits our environment, which is how AETHER_OLLAMA_HOST
+        // and the AETHER_*_MODEL slots reach it when they are set in the shell
+        // rather than in .env. Go writes its protocol lines unbuffered, so
+        // nothing else needs setting here.
         includeParentEnvironment: true,
       );
     } on ProcessException catch (e) {

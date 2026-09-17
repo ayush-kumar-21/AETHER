@@ -11,7 +11,7 @@
 //  0. Skill        — a native, scripted integration handles the whole request
 //     (sending a text or an email). Tried first because a
 //     scripted send is exact where simulated clicks are a guess.
-//  1. Conversation — a remote model generates a reply (no screenshot, no
+//  1. Conversation — the local model generates a reply (no screenshot, no
 //     planning).
 //  2. Automation   — the planner generates deterministic steps and the
 //     dispatcher executes them.
@@ -33,7 +33,7 @@ import (
 	"github.com/azuredrive/aether/backend/config"
 	"github.com/azuredrive/aether/backend/dispatch"
 	"github.com/azuredrive/aether/backend/facts"
-	"github.com/azuredrive/aether/backend/hf"
+	"github.com/azuredrive/aether/backend/llm"
 	"github.com/azuredrive/aether/backend/memory"
 	"github.com/azuredrive/aether/backend/planner"
 	"github.com/azuredrive/aether/backend/protocol"
@@ -96,12 +96,11 @@ func (realMessenger) SendEmail(handle, subject, body string) (string, error) {
 type Worker struct {
 	emit Emit
 
-	// The three engines. All read the same token and speak the same dialect;
-	// only the model id differs, so availability is identical across them and a
-	// call site tests whichever engine it is about to use and no more.
-	vision *hf.Client
-	reason *hf.Client
-	chat   *hf.Client
+	// The three engines. All talk to the same local Ollama server and speak
+	// the same dialect; only the model id differs.
+	vision *llm.Client
+	reason *llm.Client
+	chat   *llm.Client
 
 	memory    *memory.Store
 	shortcuts *shortcuts.Store
@@ -142,14 +141,15 @@ type Options struct {
 
 	// Vision, Reason and Chat override the model slots. Left nil they are built
 	// from the configured slots.
-	Vision, Reason, Chat *hf.Client
+	Vision, Reason, Chat *llm.Client
 }
 
 // New builds a worker.
 //
-// The engines are constructed even without a token: they no-op, so every call
-// site can ask Available() rather than testing for nil, and construction does
-// no I/O so three of them cost nothing over one.
+// The engines are always constructed, even if the local Ollama server turns
+// out not to be running — a failed call degrades gracefully on its own (see
+// package llm), so nothing here needs to know in advance. Construction does
+// no I/O, so three of them cost nothing over one.
 func New(opts Options) *Worker {
 	w := &Worker{
 		emit:      opts.Emit,
@@ -169,13 +169,13 @@ func New(opts Options) *Worker {
 		recentFrames:   sys.RecentFrames,
 	}
 	if w.vision == nil {
-		w.vision = hf.New(config.HFVisionModel())
+		w.vision = llm.New(config.VisionModel())
 	}
 	if w.reason == nil {
-		w.reason = hf.New(config.HFReasoningModel())
+		w.reason = llm.New(config.ReasoningModel())
 	}
 	if w.chat == nil {
-		w.chat = hf.New(config.HFChatModel())
+		w.chat = llm.New(config.ChatModel())
 	}
 	if w.rag == nil {
 		// Shared for its connectivity cache. A per-task engine cached nothing,
@@ -183,8 +183,8 @@ func New(opts Options) *Worker {
 		w.rag = rag.NewEngine()
 	}
 	// The depth path, wired here rather than inside package rag: retrieval must
-	// not depend on the model client, and a worker without a token gets passage
-	// ranking instead of nothing.
+	// not depend on the model client, and a worker whose model is unreachable
+	// gets passage ranking instead of nothing.
 	if w.rag.Summarise == nil {
 		w.rag.Summarise = w.summarisePage
 	}

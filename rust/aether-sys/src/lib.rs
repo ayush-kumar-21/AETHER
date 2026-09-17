@@ -4,6 +4,8 @@ pub mod capture;
 pub mod fold;
 pub mod health;
 pub mod hotkey;
+pub mod input;
+pub mod input_service;
 pub mod models;
 pub mod runtime;
 pub mod stt;

@@ -14,7 +14,7 @@ You own what Aether remembers about its user.
 
 ## Files you must not touch
 
-`backend/rag/` and `backend/hf/` belong to `aether-models` — they consume
+`backend/rag/` and `backend/llm/` belong to `aether-models` — they consume
 recalled facts and decide how facts rank against cited evidence, you own the
 store itself. `backend/worker/` belongs to `aether-brain`. All of `frontend/`.
 

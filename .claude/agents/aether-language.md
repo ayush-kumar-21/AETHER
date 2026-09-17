@@ -23,7 +23,7 @@ regex grammar to a trained logistic-regression model whose featuriser has a
 Python twin in `python/aether_train/features.py`; the two must change
 together, which is a different discipline than the rest of this zone),
 `backend/worker/` and `backend/planner/` (owned by `aether-brain` — it *calls*
-you; you never call it), `backend/hf/` and `backend/rag/` and `backend/config/`
+you; you never call it), `backend/llm/` and `backend/rag/` and `backend/config/`
 (owned by `aether-models`), `backend/memory/` and `backend/facts/` (owned by
 `aether-memory`), `backend/sys/` and `backend/dispatch/` (owned by
 `aether-os`), and all of `frontend/`.
@@ -39,7 +39,7 @@ belongs with the store it feeds.
 Where a model is genuinely needed the dependency is *inverted*:
 `msgintent.Extractor` (`msgintent.go:37`) is an interface the caller fills, so
 the package stays a pure function and its tests need no network. If your change
-wants a model, add an interface — never an import of `backend/hf`.
+wants a model, add an interface — never an import of `backend/llm`.
 
 This is what makes the zone safe to edit in parallel with `aether-brain` and
 what makes every package here testable with a table of strings and no fixtures.

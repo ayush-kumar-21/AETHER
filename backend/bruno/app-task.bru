@@ -1,7 +1,7 @@
 meta {
-  name: 7 App task
+  name: 3 App task
   type: http
-  seq: 7
+  seq: 3
 }
 
 post {
@@ -31,8 +31,9 @@ tests {
     expect(names).to.include("busy");
   });
 
-  // The models actually answered. `error` here is usually billing or a bad
-  // model id, not the app — read the proxy's stderr for the HTTP status.
+  // The models actually answered. `error` here is usually Ollama not running
+  // or a model that was never pulled, not the app — read the proxy's stderr
+  // for the HTTP status.
   test("the models answered", function () {
     const failure = res.getBody().events.find((e) => e.event === "error");
     expect(failure ? failure.text : null).to.equal(null);
@@ -54,8 +55,8 @@ docs {
   index is scanned on first use. Later ones are not.
 
   "the models answered" failing while "the task reaches finished" passes is the
-  normal shape of a *credit* problem, not a code one: the loop ran, every slot
-  answered 402, and the worker degraded to an `error` event exactly as designed.
-  Requests 1-4 will start failing within a request or two of this one. Read the
-  proxy's stderr for the HTTP status before suspecting the app.
+  normal shape of a *local model* problem, not a code one: the loop ran, every
+  slot came back unreachable or 404, and the worker degraded to an `error`
+  event exactly as designed. Check `ollama serve` is running and `ollama list`
+  actually has the configured slots before suspecting the app.
 }

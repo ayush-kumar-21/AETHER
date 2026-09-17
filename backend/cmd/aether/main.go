@@ -19,13 +19,17 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/azuredrive/aether/backend/config"
+	"github.com/azuredrive/aether/backend/llm"
 	"github.com/azuredrive/aether/backend/memory"
 	"github.com/azuredrive/aether/backend/protocol"
 	"github.com/azuredrive/aether/backend/shortcuts"
@@ -188,7 +192,7 @@ func sidecarBinaryPath() string {
 			return candidate
 		}
 	}
-	return filepath.Join("..", "..", "rust", "target", "debug", name)
+	return filepath.Join("..", "rust", "target", "debug", name)
 }
 
 func fileExists(path string) bool {
@@ -270,29 +274,94 @@ func serve(w *worker.Worker, voiceMgr *voice.Manager) {
 	}
 }
 
-// announce tells the frontend which models are configured and whether the
-// backend can think at all.
+// announce tells the frontend which models are configured and whether they are
+// actually usable.
+//
+// The check is worth its one round trip to loopback: a slot naming a model
+// that was never pulled fails identically to a server that is not running,
+// and both only surface when the user's first real task dies. Saying it here
+// turns a debugging session into a line of log.
 func announce() {
 	models := map[string]string{
-		"vision":    config.HFVisionModel(),
-		"reasoning": config.HFReasoningModel(),
-		"chat":      config.HFChatModel(),
+		"vision":    config.VisionModel(),
+		"reasoning": config.ReasoningModel(),
+		"chat":      config.ChatModel(),
 	}
-	hasToken := config.Token() != ""
-
-	if hasToken {
-		log.Print("[aether] Groq: ENABLED ✓")
-	} else {
-		log.Print("[aether] Groq: disabled")
-	}
+	log.Printf("[aether] Ollama: %s", config.OllamaBaseURL())
 	for _, role := range []string{"vision", "reasoning", "chat"} {
 		log.Printf("[aether]   %-9s %s", role, models[role])
 	}
-	if !hasToken {
-		log.Print("[aether] No Groq API key found. Aether can still run " +
-			"deterministic automation, but it cannot converse or read the " +
-			"screen. Set GROQ_API_KEY in .env — see .env.example.")
+	warnIfModelHostIsRemote(config.OllamaBaseURL())
+
+	emit(protocol.Ready(models, modelsReady(models)))
+}
+
+// warnIfModelHostIsRemote says so when the model host is not this machine.
+//
+// "Nothing leaves the machine" is the headline claim this product makes, and
+// AETHER_OLLAMA_HOST is the one setting that can quietly make it false: every
+// prompt and a PNG of the whole display go wherever it points, in clear text
+// over plain HTTP. Pointing it at another box is a legitimate thing to want —
+// a workstation with a real GPU — so this warns rather than refuses, but it
+// does not happen silently.
+func warnIfModelHostIsRemote(raw string) {
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		log.Printf("[aether] could not parse the Ollama host %q (%v)", raw, err)
+		return
+	}
+	host := parsed.Hostname()
+	if host == "" || host == "localhost" || net.ParseIP(host).IsLoopback() {
+		return
+	}
+	clear := ""
+	if parsed.Scheme == "http" {
+		clear = ", in clear text over plain HTTP"
+	}
+	log.Printf("[aether] NOTE: the model host %q is not this machine. Every "+
+		"prompt and every screenshot will be sent there%s.", host, clear)
+}
+
+// modelsReadyTimeout bounds the startup probe. Ollama is on loopback, so a
+// healthy answer is milliseconds; this only has to be long enough that a
+// server busy loading another model is not mistaken for a missing one, and
+// short enough that a machine with no Ollama at all still reaches "ready"
+// promptly rather than appearing hung.
+const modelsReadyTimeout = 2 * time.Second
+
+// modelsReady reports whether every configured slot can actually answer, and
+// logs what to do about it when one cannot.
+//
+// Degrading rather than refusing to start, like every other outward
+// dependency here: deterministic automation does not need a model, and a
+// backend that would not boot because a model was missing would take the
+// working half of the product down with the broken half.
+func modelsReady(models map[string]string) bool {
+	want := make([]string, 0, len(models))
+	seen := make(map[string]bool, len(models))
+	for _, name := range models {
+		if !seen[name] {
+			seen[name] = true
+			want = append(want, name)
+		}
 	}
 
-	emit(protocol.Ready(models, hasToken))
+	missing, err := llm.MissingModels(want, modelsReadyTimeout)
+	switch {
+	case err != nil:
+		log.Printf("[aether] could not reach Ollama at %s (%v) — conversation "+
+			"and screen reading will fail until `ollama serve` is running. "+
+			"Deterministic automation still works.", config.OllamaBaseURL(), err)
+		return false
+	case len(missing) > 0:
+		log.Printf("[aether] Ollama is running but has not pulled: %s. Run "+
+			"`ollama pull <model>` for each, or point that slot at something "+
+			"`ollama list` already shows — note Ollama matches the tag too, so "+
+			"\"llama3.2\" does not match a pulled \"llama3.2:3b\".",
+			strings.Join(missing, ", "))
+		return false
+	default:
+		log.Print("[aether] every configured model answered ✓")
+		return true
+	}
 }

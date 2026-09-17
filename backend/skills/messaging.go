@@ -114,7 +114,11 @@ func SendIMessage(handle, body string) (string, error) {
 	}
 
 	service := strings.SplitN(result, ":", 2)[1]
-	log.Printf("[aether] message sent to %s via %s (%d chars)", handle, service, len(body))
+	// The handle is deliberately not logged, for the reason safety.Check gives
+	// for not logging a matched term: a log file is still the system, and who
+	// the user messages is exactly the part worth keeping out of it. The
+	// service and the size are what a failure report actually needs.
+	log.Printf("[aether] message sent via %s (%d chars)", service, len(body))
 	return service, nil
 }
 
@@ -141,7 +145,10 @@ func SendEmail(handle, subject, body string) (string, error) {
 		return "", &SendError{fmt.Sprintf("Mail could not send to '%s'.", handle)}
 	}
 
-	log.Printf("[aether] email sent to %s (subject=%q)", handle, subject)
+	// Neither the address nor the subject is logged — see the note on the
+	// iMessage path above. A subject line is the user's own words as much as
+	// the body is.
+	log.Printf("[aether] email sent (%d chars)", len(body))
 	return "Mail", nil
 }
 

@@ -42,7 +42,9 @@ pub fn fold(name: &str) -> String {
     out
 }
 
-/// Substring containment in both directions, mirroring Go's FrontmostMatches.
+/// Substring containment in both directions. This is now the only copy of
+/// that rule — Go's FrontmostMatches was deleted once the sidecar took over
+/// the frontmost wait, rather than left to drift against this one.
 ///
 /// The user says "chrome" for "Google Chrome", and a process occasionally
 /// reports a suffix nobody would type. Both arguments must already be folded.

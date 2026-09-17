@@ -3,7 +3,7 @@
 // Ported from aether/bridge.py. One JSON object per line: commands up stdin,
 // events down stdout. The shapes here are a *contract* with
 // frontend/lib/backend.dart, which matches on "event" and reads "text",
-// "value", "models" and "has_token" by name. Renaming a field breaks a running
+// "value", "models" and "models_ready" by name. Renaming a field breaks a running
 // app with no compile error anywhere, which is why every one is pinned with an
 // explicit tag rather than left to a marshalling convention.
 //
@@ -66,9 +66,9 @@ type Event struct {
 	Text  string `json:"text,omitempty"`
 	// Value carries both the bool of "busy" and the int of "progress", so it
 	// cannot be typed more narrowly without splitting the struct.
-	Value    any               `json:"value,omitempty"`
-	HasToken *bool             `json:"has_token,omitempty"`
-	Models   map[string]string `json:"models,omitempty"`
+	Value       any               `json:"value,omitempty"`
+	ModelsReady *bool             `json:"models_ready,omitempty"`
+	Models      map[string]string `json:"models,omitempty"`
 	// Audio carries a spoken reply's synthesized speech, base64-encoded WAV.
 	// Kept out of the binary-vs-text question the rest of this protocol
 	// already settled for screenshots: nothing here ever touches disk, and a
@@ -94,11 +94,13 @@ func (e Event) Line() string {
 
 // Ready is sent once at startup.
 //
-// hasToken false makes the frontend explain that deterministic automation still
-// works but conversation does not, which is a very different message from a
-// backend that failed to start.
-func Ready(models map[string]string, hasToken bool) Event {
-	return Event{Event: EventReady, Models: models, HasToken: &hasToken}
+// modelsReady false makes the frontend explain that deterministic automation
+// still works but conversation does not, which is a very different message
+// from a backend that failed to start. It is false when Ollama could not be
+// reached at all or when a configured slot names a model that was never
+// pulled — see modelsReady in cmd/aether.
+func Ready(models map[string]string, modelsReady bool) Event {
+	return Event{Event: EventReady, Models: models, ModelsReady: &modelsReady}
 }
 
 // Busy drives the orb and the shimmer.

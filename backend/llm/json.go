@@ -1,4 +1,4 @@
-package hf
+package llm
 
 import (
 	"encoding/json"

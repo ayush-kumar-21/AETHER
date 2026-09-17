@@ -11,7 +11,7 @@ import (
 
 	"github.com/azuredrive/aether/backend/config"
 	"github.com/azuredrive/aether/backend/dispatch"
-	"github.com/azuredrive/aether/backend/hf"
+	"github.com/azuredrive/aether/backend/llm"
 	"github.com/azuredrive/aether/backend/sys"
 )
 
@@ -57,52 +57,112 @@ func (m *scriptedModel) seen() []string {
 	return append([]string(nil), m.prompts...)
 }
 
-// visionClient serves a scripted model over a local endpoint, so a real client
-// exercises the real request path without a network.
-func visionClient(t *testing.T, model *scriptedModel) *hf.Client {
+// visionClient serves a scripted model to the interaction loop: the script is
+// that loop's decisions, one reply per step.
+func visionClient(t *testing.T, model *scriptedModel) *llm.Client {
+	return scriptedClient(t, model, false)
+}
+
+// plannerClient serves a scripted model to planRemainder instead, where the
+// script is a plan rather than a sequence of decisions.
+//
+// The same endpoint cannot do both: a decision script has to *ignore* the
+// planner's question to avoid losing a step to it, and a plan script has to
+// answer exactly that question. Which one a test wants is a fact about the
+// test, so it says so here rather than being guessed at from the script.
+func plannerClient(t *testing.T, model *scriptedModel) *llm.Client {
+	return scriptedClient(t, model, true)
+}
+
+func scriptedClient(t *testing.T, model *scriptedModel, servesPlanner bool) *llm.Client {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var payload struct {
 			Messages []struct {
-				Content any `json:"content"`
+				Content string   `json:"content"`
+				Images  []string `json:"images"`
 			} `json:"messages"`
 		}
 		json.NewDecoder(r.Body).Decode(&payload)
 
-		// Record the prompt so a test can assert what the model was shown —
-		// the history is the loop's whole memory of what it already tried.
+		// The loop makes two calls a step since the split — DescribeScreen,
+		// then DecideFromScreen — told apart by the image, which only the
+		// describing call carries.
+		//
+		// The describing call is answered off-script and recorded nowhere. A
+		// step, to every test below, is a *decision*: they count steps, and
+		// they read the prompts to assert what the deciding model was told.
+		// Counting perception as a step would double every budget, and
+		// recording its prompt would put a message that deliberately carries
+		// no history where a test looks for history.
+		if len(payload.Messages) > 0 && len(payload.Messages[0].Images) > 0 {
+			json.NewEncoder(w).Encode(map[string]any{
+				"done_reason": "stop",
+				"message": map[string]any{"role": "assistant", "content": "A window is " +
+					"open. Nothing else about the screen is notable."},
+			})
+			return
+		}
+
+		// Breaking the goal into smaller goals (worker.decompose) is a fourth
+		// text-only call, made before planRemainder. Answering "no sub-tasks"
+		// is what an unreachable model does, and it makes decompose return the
+		// goal unchanged — so every test written before recursion existed sees
+		// exactly the run it was written against. The tests that mean to
+		// exercise the recursion script it explicitly, through decomposer().
+		if len(payload.Messages) > 0 &&
+			strings.Contains(payload.Messages[0].Content, "smaller sub-tasks") {
+			json.NewEncoder(w).Encode(map[string]any{
+				"done_reason": "stop",
+				"message": map[string]any{"role": "assistant",
+					"content": `{"subtasks":[]}`},
+			})
+			return
+		}
+
+		// The reasoning model is asked to break the goal into steps before the
+		// interaction loop ever starts (see planRemainder). That call is also
+		// text-only, so it has to be told apart from a decision or it eats the
+		// first scripted reply and the loop under test starts a step late.
+		// Answering with no steps is what an unreachable model used to do here,
+		// and it is what sends the goal to the screen — which is the path these
+		// tests exist to exercise.
+		// The volunteered remark after a task (worker.notice) is a third
+		// text-only call, and silence is its overwhelmingly common answer.
+		// Scripting it would spend a step's reply on it; leaving it to the
+		// script would have tests asserting on remarks they never wrote.
+		if len(payload.Messages) > 0 &&
+			strings.Contains(payload.Messages[0].Content, "volunteer something") {
+			json.NewEncoder(w).Encode(map[string]any{
+				"done_reason": "stop",
+				"message": map[string]any{"role": "assistant",
+					"content": `{"action":"respond","text":"NOTHING","reasoning":"nothing to add"}`},
+			})
+			return
+		}
+
+		if !servesPlanner && len(payload.Messages) > 0 &&
+			strings.Contains(payload.Messages[0].Content, "automation planner") {
+			json.NewEncoder(w).Encode(map[string]any{
+				"done_reason": "stop",
+				"message":     map[string]any{"role": "assistant", "content": `{"steps":[]}`},
+			})
+			return
+		}
+
 		if len(payload.Messages) > 0 {
 			model.mu.Lock()
-			model.prompts = append(model.prompts, promptText(payload.Messages[0].Content))
+			model.prompts = append(model.prompts, payload.Messages[0].Content)
 			model.mu.Unlock()
 		}
 
 		json.NewEncoder(w).Encode(map[string]any{
-			"choices": []any{map[string]any{
-				"finish_reason": "stop",
-				"message":       map[string]any{"content": model.next()},
-			}},
+			"done_reason": "stop",
+			"message":     map[string]any{"role": "assistant", "content": model.next()},
 		})
 	}))
 	t.Cleanup(srv.Close)
-	return hf.NewWithEndpoint("test-vision", "test-token", srv.URL)
-}
-
-// promptText pulls the text out of either message shape.
-func promptText(content any) string {
-	switch c := content.(type) {
-	case string:
-		return c
-	case []any:
-		for _, part := range c {
-			if m, ok := part.(map[string]any); ok {
-				if text, ok := m["text"].(string); ok {
-					return text
-				}
-			}
-		}
-	}
-	return ""
+	return llm.NewWithEndpoint("test-vision", srv.URL)
 }
 
 func elements(labels ...string) []sys.UIElement {

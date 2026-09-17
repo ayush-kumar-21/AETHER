@@ -1,4 +1,4 @@
-package hf
+package llm
 
 import (
 	"encoding/json"
@@ -33,10 +33,10 @@ func serve(t *testing.T, handler http.HandlerFunc) (*Client, *[]map[string]any) 
 	t.Cleanup(srv.Close)
 
 	previous := baseURL
-	baseURL = srv.URL
+	baseURL = func() string { return srv.URL }
 	t.Cleanup(func() { baseURL = previous })
 
-	return &Client{model: "test-model", token: "test-token", http: &http.Client{}}, &seen
+	return &Client{model: "test-model", http: &http.Client{}}, &seen
 }
 
 // promptText joins every message in a recorded request, so a test can assert
@@ -54,37 +54,36 @@ func promptText(t *testing.T, payload map[string]any) string {
 	return strings.Join(parts, "\n")
 }
 
-// reply writes a chat-completions envelope carrying content.
+// reply writes an /api/chat envelope carrying content.
 func reply(content string) http.HandlerFunc {
 	return func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
-			"choices": []any{map[string]any{
-				"finish_reason": "stop",
-				"message":       map[string]any{"content": content},
-			}},
+			"done_reason": "stop",
+			"message":     map[string]any{"role": "assistant", "content": content},
 		})
 	}
 }
 
-func TestUnavailableClientNeverCalls(t *testing.T) {
-	// No token means no round-trip, not a failed one. Every entry point has to
-	// agree on that, or the automation path pays a network timeout per step on
-	// a machine that was never configured.
-	c := &Client{model: "m", token: "", http: &http.Client{}}
+func TestNilClientNeverCalls(t *testing.T) {
+	// A nil client is what a caller gets when a slot never started (see
+	// worker.Options) — no round-trip, not a failed one. Every entry point has
+	// to agree on that, or the automation path pays a network timeout per step
+	// on a machine where a slot was deliberately left off.
+	var c *Client
 	if c.Available() {
-		t.Fatal("a tokenless client reported itself available")
+		t.Fatal("a nil client reported itself available")
 	}
 	if got := c.PlanTask("open safari", "", "", ""); got != nil {
 		t.Errorf("PlanTask = %v", got)
 	}
-	if _, ok := c.ClassifyAutomation("x"); ok {
-		t.Error("ClassifyAutomation answered without a token")
+	if got := c.completeJSON("x", "probe"); got != nil {
+		t.Errorf("completeJSON = %v on a nil client", got)
 	}
 	if got := c.ExtractMessageIntent("x"); got != nil {
 		t.Errorf("ExtractMessageIntent = %v", got)
 	}
 	if _, ok := c.UnstickInteraction("goal", ""); ok {
-		t.Error("UnstickInteraction answered without a token")
+		t.Error("UnstickInteraction answered on a nil client")
 	}
 	if got := c.DecideNextAction("goal", sys.Screenshot{}, "", "", "", "", ""); got != nil {
 		t.Errorf("DecideNextAction = %v", got)
@@ -93,6 +92,103 @@ func TestUnavailableClientNeverCalls(t *testing.T) {
 	// displays the text field either way.
 	if got := c.Infer(nil, false, 10); !IsFailureReply(got["text"].(string)) {
 		t.Errorf("Infer = %v, want a failure reply", got)
+	}
+}
+
+// TestTheHostIsReadAtCallTimeNotAtPackageInit covers a silent regression:
+// baseURL was briefly a *string* evaluated at package-init time, which happens
+// before main() calls loadDotenv(). AETHER_OLLAMA_HOST set in .env was
+// therefore ignored on every request, while the startup log — which reads the
+// env live — printed the host that was being ignored. Nothing failed; traffic
+// just quietly went somewhere else.
+func TestTheHostIsReadAtCallTimeNotAtPackageInit(t *testing.T) {
+	const want = "http://192.0.2.1:11434"
+	// Set with the "/v1" a user may still be carrying from when this setting
+	// pointed at the OpenAI-compatible endpoint: it has to be stripped, or
+	// every native call 404s with nothing to explain it.
+	t.Setenv("AETHER_OLLAMA_HOST", want+"/v1")
+
+	c := &Client{model: "m", http: &http.Client{}}
+	if got := c.url(); got != want {
+		t.Errorf("url() = %q, want %q — the host must be read per call, not "+
+			"frozen before .env is loaded", got, want)
+	}
+}
+
+// TestMissingModelsNamesOnlyWhatIsAbsent covers the startup probe, and with it
+// the failure it exists to catch: Ollama matches a model id exactly, tag
+// included, so a slot set to "llama3.2" against a pulled "llama3.2:3b" is
+// missing even though the name looks right.
+func TestMissingModelsNamesOnlyWhatIsAbsent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"models": []any{
+			map[string]any{"name": "llama3.2:3b"},
+			map[string]any{"name": "qwen2.5vl:7b"},
+		}})
+	}))
+	t.Cleanup(srv.Close)
+
+	previous := baseURL
+	baseURL = func() string { return srv.URL }
+	t.Cleanup(func() { baseURL = previous })
+
+	missing, err := MissingModels(
+		[]string{"llama3.2:3b", "llama3.2", "qwen2.5vl:7b"}, 5*time.Second)
+	if err != nil {
+		t.Fatalf("MissingModels: %v", err)
+	}
+	if len(missing) != 1 || missing[0] != "llama3.2" {
+		t.Errorf("missing = %v, want exactly [llama3.2] — the untagged name must "+
+			"not be satisfied by a pulled llama3.2:3b", missing)
+	}
+}
+
+// An unreachable server is a different problem from a missing model, and the
+// caller says so differently, so it must not come back as "nothing missing".
+func TestMissingModelsReportsAnUnreachableServerAsAnError(t *testing.T) {
+	previous := baseURL
+	baseURL = func() string { return "http://127.0.0.1:0/v1" }
+	t.Cleanup(func() { baseURL = previous })
+
+	if _, err := MissingModels([]string{"anything"}, time.Second); err == nil {
+		t.Error("an unreachable server must be an error, not an empty missing list")
+	}
+}
+
+// TestEveryRequestCarriesTheContextWindow is the regression guard on the
+// reason this transport was rewritten at all.
+//
+// Aether used to speak to Ollama's OpenAI-compatible endpoint, which ignores
+// num_ctx and silently truncates anything past its own default — measured, a
+// 13,870-token prompt came back reporting "2050 prompt_tokens" and could not
+// recall a marker placed at the top. Nothing errored. Prompts were simply
+// being cut to roughly an eighth of themselves on every call, which is why
+// the memory budgets in package config had to be so small and why a screen
+// description could overflow a window the model itself sized at 128k.
+//
+// If num_ctx ever stops being sent, that failure comes back exactly as quiet
+// as it was the first time. Hence a test that asserts on the request rather
+// than on any reply.
+func TestEveryRequestCarriesTheContextWindow(t *testing.T) {
+	c, seen := serve(t, reply("hi"))
+	c.Infer([]Message{TextMessage("user", "hello")}, false, 50)
+
+	options, ok := (*seen)[0]["options"].(map[string]any)
+	if !ok {
+		t.Fatalf("no options block in the request: %v", (*seen)[0])
+	}
+	numCtx, ok := options["num_ctx"].(float64) // every JSON number decodes to this
+	if !ok || int(numCtx) != config.ContextWindow() {
+		t.Errorf("num_ctx = %v, want %d — without it Ollama silently truncates "+
+			"the prompt to its own default", options["num_ctx"], config.ContextWindow())
+	}
+	// num_predict is the native spelling; max_tokens at the top level is
+	// simply ignored here, which would cap every reply at Ollama's default.
+	if _, present := options["num_predict"]; !present {
+		t.Error("num_predict missing from options — the output cap would not apply")
+	}
+	if _, stale := (*seen)[0]["max_tokens"]; stale {
+		t.Error("max_tokens sent at the top level, where the native API ignores it")
 	}
 }
 
@@ -139,75 +235,31 @@ func TestInferReportsTransportFailureThroughText(t *testing.T) {
 	}
 }
 
-func TestCompleteFallsBackToTheReasoningField(t *testing.T) {
+func TestCompleteFallsBackToTheThinkingField(t *testing.T) {
 	// A thinking model that spends its whole budget reasoning omits "content"
 	// entirely. The envelope is often still inside the sibling field, and
 	// reading it turns a dead step into a recoverable one.
 	c, _ := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 		json.NewEncoder(w).Encode(map[string]any{
-			"choices": []any{map[string]any{
-				"finish_reason": "length",
-				"message": map[string]any{
-					"content":           "",
-					"reasoning_content": `{"is_automation": true}`,
-				},
-			}},
+			"done_reason": "length",
+			"message": map[string]any{
+				"content":  "",
+				"thinking": `{"is_automation": true}`,
+			},
 		})
 	})
-	verdict, ok := c.ClassifyAutomation("empty the trash")
-	if !ok || !verdict {
-		t.Errorf("verdict = (%v, %v), want the envelope recovered from reasoning_content",
-			verdict, ok)
+	data := c.completeJSON("empty the trash", "probe")
+	if verdict, _ := data["is_automation"].(bool); !verdict {
+		t.Errorf("data = %v, want the envelope recovered from thinking", data)
 	}
 }
 
-func TestReasoningEffortIsRetriedWithoutOnRejection(t *testing.T) {
-	// A slot is meant to be swappable without touching code, and not every
-	// model behind the router takes reasoning_effort. Losing the hint costs
-	// latency; a 400 costs the whole step.
-	//
-	// The wordings below are verbatim from Groq, and the last two are the ones
-	// that shipped broken: the detection matched three hand-collected phrases,
-	// and neither of the messages Groq actually returns was among them. Every
-	// real 400 names the field, so that is what is matched now — these cases
-	// exist so a future "tidy-up" back to prose-matching fails here rather than
-	// in front of a user being told their API key is bad.
-	for _, message := range []string{
-		"`reasoning_effort` is not currently supported",
-		// llama-3.1-8b-instant: "not supported", never the word "unsupported".
-		"`reasoning_effort` is not supported with this model",
-		// gpt-oss-120b: takes the field, rejects the value "none".
-		"`reasoning_effort` must be one of `low`, `medium`, or `high`",
-	} {
-		t.Run(message, func(t *testing.T) {
-			calls := 0
-			c, seen := serve(t, func(w http.ResponseWriter, _ *http.Request) {
-				calls++
-				if calls == 1 {
-					body, _ := json.Marshal(map[string]any{
-						"error": map[string]any{"message": message},
-					})
-					http.Error(w, string(body), http.StatusBadRequest)
-					return
-				}
-				reply(`{"is_automation": false}`)(w, nil)
-			})
-
-			if _, ok := c.ClassifyAutomation("what is a cache"); !ok {
-				t.Fatal("the retry did not produce an answer")
-			}
-			if calls != 2 {
-				t.Fatalf("made %d calls, want an initial attempt plus one retry", calls)
-			}
-			if _, present := (*seen)[0]["reasoning_effort"]; !present {
-				t.Error("the first attempt should carry reasoning_effort")
-			}
-			if _, present := (*seen)[1]["reasoning_effort"]; present {
-				t.Error("the retry should have dropped reasoning_effort")
-			}
-		})
-	}
-}
+// The reasoning_effort negotiation that used to live here is gone with the
+// OpenAI-compatible endpoint that needed it. That field was rejected by some
+// models and accepted by others, so the transport had to send it, watch for a
+// 400 naming it, and retry without — three moving parts to turn thinking off.
+// The native API takes "think": false from every model, so there is nothing
+// left to negotiate and nothing left to test.
 
 // noSleep stops the retry path from actually waiting, and records what it would
 // have waited for.
@@ -221,10 +273,10 @@ func noSleep(t *testing.T) *[]time.Duration {
 }
 
 func TestCapacityAndRateLimitsAreRetried(t *testing.T) {
-	// Groq sheds load with 503 and throttles with 429, and both clear on their
-	// own. Measured against the real router: four consecutive 503s on the vision
-	// slot, then a 200 — so failing the call on the first one threw away a model
-	// that was about to answer, and took the automation step with it.
+	// A local model sheds load or is still loading with 503, and a proxy in
+	// front of it throttles with 429 — both clear on their own. Failing the
+	// call on the first one throws away a model that was about to answer, and
+	// takes the automation step with it.
 	for _, status := range []int{
 		http.StatusTooManyRequests,
 		http.StatusBadGateway,
@@ -243,7 +295,7 @@ func TestCapacityAndRateLimitsAreRetried(t *testing.T) {
 				reply(`{"is_automation": false}`)(w, nil)
 			})
 
-			if _, ok := c.ClassifyAutomation("what is a cache"); !ok {
+			if c.completeJSON("what is a cache", "probe") == nil {
 				t.Fatalf("HTTP %d was not retried into an answer", status)
 			}
 			if calls != 3 {
@@ -263,22 +315,22 @@ func TestRetriesAreBounded(t *testing.T) {
 		http.Error(w, "over capacity", http.StatusServiceUnavailable)
 	})
 
-	if _, ok := c.ClassifyAutomation("x"); ok {
+	if c.completeJSON("x", "probe") != nil {
 		t.Error("answered despite every attempt failing")
 	}
-	if want := config.HFMaxRetries + 1; calls != want {
+	if want := config.MaxRetries + 1; calls != want {
 		t.Errorf("made %d calls, want %d (one attempt plus %d retries)",
-			calls, want, config.HFMaxRetries)
+			calls, want, config.MaxRetries)
 	}
 	var total time.Duration
 	for _, d := range *waited {
 		total += d
-		if d > config.HFRetryMaxDelay {
-			t.Errorf("waited %s, over the %s per-attempt cap", d, config.HFRetryMaxDelay)
+		if d > config.RetryMaxDelay {
+			t.Errorf("waited %s, over the %s per-attempt cap", d, config.RetryMaxDelay)
 		}
 	}
-	if total > config.HFRetryBudget {
-		t.Errorf("waited %s in total, over the %s budget", total, config.HFRetryBudget)
+	if total > config.RetryBudget {
+		t.Errorf("waited %s in total, over the %s budget", total, config.RetryBudget)
 	}
 }
 
@@ -287,7 +339,7 @@ func TestBackoffGrowsAndStaysUnderTheCap(t *testing.T) {
 	// because half of each delay is deliberately random.
 	for attempt := range 8 {
 		delay := backoffDelay(attempt)
-		ceiling := min(config.HFRetryBaseDelay<<attempt, config.HFRetryMaxDelay)
+		ceiling := min(config.RetryBaseDelay<<attempt, config.RetryMaxDelay)
 		if delay < ceiling/2 || delay > ceiling {
 			t.Errorf("backoffDelay(%d) = %s, want within [%s, %s]",
 				attempt, delay, ceiling/2, ceiling)
@@ -309,7 +361,7 @@ func TestRetryAfterIsHonoured(t *testing.T) {
 		reply(`{"is_automation": false}`)(w, nil)
 	})
 
-	if _, ok := c.ClassifyAutomation("x"); !ok {
+	if c.completeJSON("x", "probe") == nil {
 		t.Fatal("the retry did not produce an answer")
 	}
 	if len(*waited) != 1 || (*waited)[0] != 2500*time.Millisecond {
@@ -328,7 +380,7 @@ func TestARetryAfterBeyondTheBudgetIsNotSleptOn(t *testing.T) {
 		http.Error(w, "daily limit reached", http.StatusTooManyRequests)
 	})
 
-	if _, ok := c.ClassifyAutomation("x"); ok {
+	if c.completeJSON("x", "probe") != nil {
 		t.Error("answered despite the rate limit")
 	}
 	if calls != 1 {
@@ -364,11 +416,11 @@ func TestTransportErrorsAreNotRetried(t *testing.T) {
 	previous := baseURL
 	// Port 0 is never listening, so this fails at connect rather than in a
 	// handler that could count calls.
-	baseURL = "http://127.0.0.1:0/v1"
+	baseURL = func() string { return "http://127.0.0.1:0/v1" }
 	t.Cleanup(func() { baseURL = previous })
 
-	c := &Client{model: "m", token: "t", http: &http.Client{}}
-	if _, ok := c.ClassifyAutomation("x"); ok {
+	c := &Client{model: "m", http: &http.Client{}}
+	if c.completeJSON("x", "probe") != nil {
 		t.Error("answered despite the transport failing")
 	}
 	if len(*waited) != 0 {
@@ -376,39 +428,39 @@ func TestTransportErrorsAreNotRetried(t *testing.T) {
 	}
 }
 
-func TestADecommissionedModelIsNotRetried(t *testing.T) {
-	// The other 400 Groq returns for a stale slot. It names no field we sent as
-	// a hint, so it must not be mistaken for the recoverable one: retrying a
-	// decommissioned model spends a second round-trip to be told the same
-	// thing, and the fix is a new model id, not a dropped field.
+func TestAMissingModelIsNotRetried(t *testing.T) {
+	// The other 400/404 a server returns for a slot naming a model that was
+	// never pulled. It names no field we sent as a hint, so it must not be
+	// mistaken for the recoverable one: retrying spends a second round-trip to
+	// be told the same thing, and the fix is `ollama pull`, not a dropped
+	// field.
 	calls := 0
 	c, _ := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls++
-		http.Error(w, `{"error":{"message":"The model `+"`x`"+` has been `+
-			`decommissioned and is no longer supported.",`+
-			`"code":"model_decommissioned"}}`, http.StatusBadRequest)
+		http.Error(w, `{"error":{"message":"model `+"`x`"+` not found, try `+
+			`pulling it first","code":"not_found"}}`, http.StatusBadRequest)
 	})
-	if _, ok := c.ClassifyAutomation("x"); ok {
+	if c.completeJSON("x", "probe") != nil {
 		t.Error("answered despite a 400")
 	}
 	if calls != 1 {
-		t.Errorf("made %d calls, want no retry on a decommissioned model", calls)
+		t.Errorf("made %d calls, want no retry on a missing model", calls)
 	}
 }
 
 func TestOtherErrorsAreNotRetried(t *testing.T) {
-	// Only the one recoverable 400 is worth a second attempt. Retrying a 401
-	// spends another round-trip to be told the same thing about the token.
+	// Only the one recoverable 400 is worth a second attempt. Retrying a 500
+	// spends another round-trip to be told the same thing.
 	calls := 0
 	c, _ := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 		calls++
-		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		http.Error(w, "internal error", http.StatusInternalServerError)
 	})
-	if _, ok := c.ClassifyAutomation("x"); ok {
-		t.Error("answered despite a 401")
+	if c.completeJSON("x", "probe") != nil {
+		t.Error("answered despite a 500")
 	}
 	if calls != 1 {
-		t.Errorf("made %d calls, want no retry on a 401", calls)
+		t.Errorf("made %d calls, want no retry on a 500", calls)
 	}
 }
 
@@ -433,19 +485,6 @@ func TestPlanTaskReturnsNothingWhenNoStepsSurvive(t *testing.T) {
 	}
 }
 
-func TestClassifyAutomationRejectsANonBooleanVerdict(t *testing.T) {
-	// "leave it in conversation" is the safe default: a chat answered as
-	// automation hides the bar and drives the mouse.
-	for _, body := range []string{
-		`{"is_automation": "yes"}`, `{"is_automation": 1}`, `{"reasoning": "unsure"}`,
-	} {
-		c, _ := serve(t, reply(body))
-		if _, ok := c.ClassifyAutomation("x"); ok {
-			t.Errorf("%s was accepted as a verdict", body)
-		}
-	}
-}
-
 func TestPlanTaskPromptCarriesTheScreenAndMemory(t *testing.T) {
 	// Both are what stop a plan being written against an imagined clean
 	// desktop, or against a user whose email address it does not know.
@@ -463,10 +502,13 @@ func TestPlanTaskPromptCarriesTheScreenAndMemory(t *testing.T) {
 	}
 }
 
-func TestDecideNextActionSendsTheImageAsADataURI(t *testing.T) {
-	// The capture lives in RAM and is never written anywhere, so there is no
-	// URL to give. If this ever becomes a hosted URL, a screenshot of the
-	// user's desktop is being uploaded somewhere it can persist.
+func TestDecideNextActionSendsTheImageInline(t *testing.T) {
+	// Two things at once. The capture lives in RAM and is never written
+	// anywhere, so there is no URL to give — if this ever becomes a hosted
+	// URL, a screenshot of the user's desktop is being uploaded somewhere it
+	// can persist. And the native API wants bare base64 in "images": an
+	// OpenAI-shaped image part is accepted and silently ignored, which is a
+	// vision model answering about a screenshot it was never shown.
 	c, seen := serve(t, reply(`{"action":"done","text":"finished","prev_met":true}`))
 	got := c.DecideNextAction("close the window",
 		sys.Screenshot{Base64: "AAAA", Width: 100, Height: 100, Scale: 1}, "elements", "", "", "", "")
@@ -474,11 +516,17 @@ func TestDecideNextActionSendsTheImageAsADataURI(t *testing.T) {
 		t.Fatalf("got %v", got)
 	}
 
-	messages := (*seen)[0]["messages"].([]any)
-	parts := messages[0].(map[string]any)["content"].([]any)
-	image := parts[1].(map[string]any)["image_url"].(map[string]any)["url"].(string)
-	if !strings.HasPrefix(image, "data:image/png;base64,AAAA") {
-		t.Errorf("image was sent as %q", image)
+	message := (*seen)[0]["messages"].([]any)[0].(map[string]any)
+	images, ok := message["images"].([]any)
+	if !ok || len(images) != 1 {
+		t.Fatalf("images = %v, want exactly one inline image", message["images"])
+	}
+	if images[0] != "AAAA" {
+		t.Errorf("image sent as %q, want the bare base64 with no data: prefix", images[0])
+	}
+	if _, isString := message["content"].(string); !isString {
+		t.Errorf("content = %T, want the prompt as a plain string beside the image",
+			message["content"])
 	}
 }
 
@@ -489,9 +537,7 @@ func TestDecideNextActionAsksForTheNormalisedGrid(t *testing.T) {
 	c, seen := serve(t, reply(`{"action":"done"}`))
 	c.DecideNextAction("goal", sys.Screenshot{Base64: "AAAA"}, "elements", "", "", "", "")
 
-	messages := (*seen)[0]["messages"].([]any)
-	parts := messages[0].(map[string]any)["content"].([]any)
-	prompt := parts[0].(map[string]any)["text"].(string)
+	prompt := (*seen)[0]["messages"].([]any)[0].(map[string]any)["content"].(string)
 	if !strings.Contains(prompt, "NORMALISED 0-1000 grid") {
 		t.Error("the vision prompt no longer asks for the normalised grid")
 	}
@@ -624,15 +670,7 @@ func TestTheShortcutBlockReachesBothPrompts(t *testing.T) {
 	c2.DecideNextAction("save my work",
 		sys.Screenshot{Base64: "AAAA", Width: 100, Height: 100, Scale: 1},
 		"elements", block, "", "history", "memory")
-	parts := (*seen2)[0]["messages"].([]any)[0].(map[string]any)["content"].([]any)
-	var visionPrompt string
-	for _, part := range parts {
-		if m, ok := part.(map[string]any); ok {
-			if text, ok := m["text"].(string); ok {
-				visionPrompt += text
-			}
-		}
-	}
+	visionPrompt := (*seen2)[0]["messages"].([]any)[0].(map[string]any)["content"].(string)
 	if !strings.Contains(visionPrompt, "cmd+s") {
 		t.Error("the shortcut block did not reach the vision prompt")
 	}
@@ -653,14 +691,7 @@ func TestTheSystemCommandBlockReachesTheVisionPrompt(t *testing.T) {
 		sys.Screenshot{Base64: "AAAA", Width: 100, Height: 100, Scale: 1},
 		"elements", "shortcuts", block, "history", "memory")
 
-	var visionPrompt string
-	for _, part := range (*seen)[0]["messages"].([]any)[0].(map[string]any)["content"].([]any) {
-		if m, ok := part.(map[string]any); ok {
-			if text, ok := m["text"].(string); ok {
-				visionPrompt += text
-			}
-		}
-	}
+	visionPrompt := promptText(t, (*seen)[0])
 	if !strings.Contains(visionPrompt, "df -h") {
 		t.Error("the system-command block did not reach the vision prompt")
 	}
@@ -684,14 +715,7 @@ func TestScopeDisciplineClosesBothAutomationPrompts(t *testing.T) {
 	c2.DecideNextAction("open safari",
 		sys.Screenshot{Base64: "AAAA", Width: 100, Height: 100, Scale: 1},
 		"elements", "", "", "", "")
-	var visionPrompt string
-	for _, part := range (*seen2)[0]["messages"].([]any)[0].(map[string]any)["content"].([]any) {
-		if m, ok := part.(map[string]any); ok {
-			if text, ok := m["text"].(string); ok {
-				visionPrompt += text
-			}
-		}
-	}
+	visionPrompt := promptText(t, (*seen2)[0])
 	if !strings.Contains(visionPrompt, "Do not explore") {
 		t.Fatal("the vision prompt does not carry the scope discipline")
 	}
@@ -747,16 +771,18 @@ func TestAnOverLongResolutionIsRefused(t *testing.T) {
 	}
 }
 
-// Groq rejects the whole request when response_format is json_object and no
-// message says "json". A prompt that shows its envelope as {"query":"..."}
-// looks complete and 400s every time — which is how the query resolver shipped
-// doing nothing, its failure indistinguishable from "no rewrite needed".
+// format:"json" constrains decoding — the model *cannot* emit anything else.
+// That is only safe when the prompt actually describes the shape wanted: a
+// prompt that shows its envelope as {"query":"..."} without naming the format
+// would otherwise get syntactically perfect JSON of some other shape, which
+// parses cleanly and means nothing. The query resolver shipped broken on
+// exactly this seam once already.
 func TestJSONModeIsDroppedWhenThePromptNeverSaysJSON(t *testing.T) {
 	c, seen := serve(t, reply(`{"ok":true}`))
 	c.Infer([]Message{TextMessage("user", `reply with {"query":"..."}`)}, true, 50)
 
-	if _, present := (*seen)[0]["response_format"]; present {
-		t.Error("response_format was sent with a prompt that never names JSON — Groq 400s on this")
+	if _, present := (*seen)[0]["format"]; present {
+		t.Error("format:json was sent with a prompt that never names JSON")
 	}
 }
 
@@ -764,7 +790,7 @@ func TestJSONModeSurvivesWhenThePromptDoesSayJSON(t *testing.T) {
 	c, seen := serve(t, reply(`{"ok":true}`))
 	c.Infer([]Message{TextMessage("user", `reply with only this JSON object: {"query":"..."}`)}, true, 50)
 
-	if _, present := (*seen)[0]["response_format"]; !present {
-		t.Error("response_format was dropped despite the prompt naming JSON")
+	if got := (*seen)[0]["format"]; got != "json" {
+		t.Errorf("format = %v, want \"json\" when the prompt names it", got)
 	}
 }

@@ -24,7 +24,8 @@ coverage.out
 coverage.xml
 junit-*.xml
 
-# Secrets — HF_TOKEN lives here, in .env
+# Local config — .env. No credential lives here any more (models are local),
+# but a scanner is what catches the day one does.
 .env
 .env.*
 !.env.example
@@ -58,3 +59,4 @@ rust/target/
 # Voice models fetched by hand for the stt/tts tests (hundreds of MB, never
 # committed; the tests skip when this directory is absent).
 .voice-models-test/
+.worktrees/

@@ -26,7 +26,7 @@ is how a precision-tuned gate becomes a recall-tuned one.
 
 `backend/protocol/` (owned by `aether-protocol` — you emit its events, you do not
 define them), `backend/sys/` and `backend/dispatch/` (owned by `aether-os` — you
-produce Actions, the dispatcher executes them), `backend/hf/`, `backend/rag/` and
+produce Actions, the dispatcher executes them), `backend/llm/`, `backend/rag/` and
 `backend/config/` (owned by `aether-models` — including every prompt constant),
 `backend/memory/` and `backend/facts/` (owned by `aether-memory`), and all of
 `frontend/`.

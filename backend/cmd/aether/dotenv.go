@@ -52,6 +52,10 @@ func loadDotenv() {
 		}
 		os.Setenv(key, value)
 	}
+	if err := scanner.Err(); err != nil {
+		log.Printf("[aether] error reading %s: %v", path, err)
+		return
+	}
 	log.Printf("[aether] loaded environment from %s", path)
 }
 
@@ -95,8 +99,9 @@ func parseLine(line string) (key, value string, ok bool) {
 	}
 
 	value = strings.TrimSpace(value)
-	// Quotes are framing, not part of the value — a token stored as "hf_…"
-	// would otherwise be sent with the quotes attached and rejected.
+	// Quotes are framing, not part of the value — a host written as
+	// "http://localhost:11434/v1" would otherwise be dialled with the quotes
+	// attached and fail to resolve.
 	if len(value) >= 2 && (value[0] == '"' || value[0] == '\'') && value[len(value)-1] == value[0] {
 		value = value[1 : len(value)-1]
 	}

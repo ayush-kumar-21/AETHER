@@ -281,6 +281,336 @@ var Apps_ServiceDesc = grpc.ServiceDesc{
 }
 
 const (
+	Input_TypeText_FullMethodName         = "/aether.sys.v1.Input/TypeText"
+	Input_KeyChord_FullMethodName         = "/aether.sys.v1.Input/KeyChord"
+	Input_Click_FullMethodName            = "/aether.sys.v1.Input/Click"
+	Input_Scroll_FullMethodName           = "/aether.sys.v1.Input/Scroll"
+	Input_MoveCursor_FullMethodName       = "/aether.sys.v1.Input/MoveCursor"
+	Input_CursorPosition_FullMethodName   = "/aether.sys.v1.Input/CursorPosition"
+	Input_HasAccessibility_FullMethodName = "/aether.sys.v1.Input/HasAccessibility"
+)
+
+// InputClient is the client API for Input service.
+//
+// For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
+type InputClient interface {
+	TypeText(ctx context.Context, in *TypeRequest, opts ...grpc.CallOption) (*Empty, error)
+	KeyChord(ctx context.Context, in *ChordRequest, opts ...grpc.CallOption) (*Empty, error)
+	Click(ctx context.Context, in *ClickRequest, opts ...grpc.CallOption) (*Empty, error)
+	Scroll(ctx context.Context, in *ScrollRequest, opts ...grpc.CallOption) (*Empty, error)
+	MoveCursor(ctx context.Context, in *CursorPoint, opts ...grpc.CallOption) (*Empty, error)
+	CursorPosition(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*CursorPoint, error)
+	HasAccessibility(ctx context.Context, in *AccessibilityRequest, opts ...grpc.CallOption) (*AccessibilityStatus, error)
+}
+
+type inputClient struct {
+	cc grpc.ClientConnInterface
+}
+
+func NewInputClient(cc grpc.ClientConnInterface) InputClient {
+	return &inputClient{cc}
+}
+
+func (c *inputClient) TypeText(ctx context.Context, in *TypeRequest, opts ...grpc.CallOption) (*Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Empty)
+	err := c.cc.Invoke(ctx, Input_TypeText_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inputClient) KeyChord(ctx context.Context, in *ChordRequest, opts ...grpc.CallOption) (*Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Empty)
+	err := c.cc.Invoke(ctx, Input_KeyChord_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inputClient) Click(ctx context.Context, in *ClickRequest, opts ...grpc.CallOption) (*Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Empty)
+	err := c.cc.Invoke(ctx, Input_Click_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inputClient) Scroll(ctx context.Context, in *ScrollRequest, opts ...grpc.CallOption) (*Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Empty)
+	err := c.cc.Invoke(ctx, Input_Scroll_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inputClient) MoveCursor(ctx context.Context, in *CursorPoint, opts ...grpc.CallOption) (*Empty, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(Empty)
+	err := c.cc.Invoke(ctx, Input_MoveCursor_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inputClient) CursorPosition(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*CursorPoint, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CursorPoint)
+	err := c.cc.Invoke(ctx, Input_CursorPosition_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *inputClient) HasAccessibility(ctx context.Context, in *AccessibilityRequest, opts ...grpc.CallOption) (*AccessibilityStatus, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AccessibilityStatus)
+	err := c.cc.Invoke(ctx, Input_HasAccessibility_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// InputServer is the server API for Input service.
+// All implementations must embed UnimplementedInputServer
+// for forward compatibility.
+type InputServer interface {
+	TypeText(context.Context, *TypeRequest) (*Empty, error)
+	KeyChord(context.Context, *ChordRequest) (*Empty, error)
+	Click(context.Context, *ClickRequest) (*Empty, error)
+	Scroll(context.Context, *ScrollRequest) (*Empty, error)
+	MoveCursor(context.Context, *CursorPoint) (*Empty, error)
+	CursorPosition(context.Context, *Empty) (*CursorPoint, error)
+	HasAccessibility(context.Context, *AccessibilityRequest) (*AccessibilityStatus, error)
+	mustEmbedUnimplementedInputServer()
+}
+
+// UnimplementedInputServer must be embedded to have
+// forward compatible implementations.
+//
+// NOTE: this should be embedded by value instead of pointer to avoid a nil
+// pointer dereference when methods are called.
+type UnimplementedInputServer struct{}
+
+func (UnimplementedInputServer) TypeText(context.Context, *TypeRequest) (*Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method TypeText not implemented")
+}
+func (UnimplementedInputServer) KeyChord(context.Context, *ChordRequest) (*Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method KeyChord not implemented")
+}
+func (UnimplementedInputServer) Click(context.Context, *ClickRequest) (*Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method Click not implemented")
+}
+func (UnimplementedInputServer) Scroll(context.Context, *ScrollRequest) (*Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method Scroll not implemented")
+}
+func (UnimplementedInputServer) MoveCursor(context.Context, *CursorPoint) (*Empty, error) {
+	return nil, status.Error(codes.Unimplemented, "method MoveCursor not implemented")
+}
+func (UnimplementedInputServer) CursorPosition(context.Context, *Empty) (*CursorPoint, error) {
+	return nil, status.Error(codes.Unimplemented, "method CursorPosition not implemented")
+}
+func (UnimplementedInputServer) HasAccessibility(context.Context, *AccessibilityRequest) (*AccessibilityStatus, error) {
+	return nil, status.Error(codes.Unimplemented, "method HasAccessibility not implemented")
+}
+func (UnimplementedInputServer) mustEmbedUnimplementedInputServer() {}
+func (UnimplementedInputServer) testEmbeddedByValue()               {}
+
+// UnsafeInputServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to InputServer will
+// result in compilation errors.
+type UnsafeInputServer interface {
+	mustEmbedUnimplementedInputServer()
+}
+
+func RegisterInputServer(s grpc.ServiceRegistrar, srv InputServer) {
+	// If the following call panics, it indicates UnimplementedInputServer was
+	// embedded by pointer and is nil.  This will cause panics if an
+	// unimplemented method is ever invoked, so we test this at initialization
+	// time to prevent it from happening at runtime later due to I/O.
+	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
+		t.testEmbeddedByValue()
+	}
+	s.RegisterService(&Input_ServiceDesc, srv)
+}
+
+func _Input_TypeText_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(TypeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InputServer).TypeText(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Input_TypeText_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InputServer).TypeText(ctx, req.(*TypeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Input_KeyChord_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ChordRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InputServer).KeyChord(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Input_KeyChord_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InputServer).KeyChord(ctx, req.(*ChordRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Input_Click_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClickRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InputServer).Click(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Input_Click_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InputServer).Click(ctx, req.(*ClickRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Input_Scroll_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ScrollRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InputServer).Scroll(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Input_Scroll_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InputServer).Scroll(ctx, req.(*ScrollRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Input_MoveCursor_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CursorPoint)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InputServer).MoveCursor(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Input_MoveCursor_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InputServer).MoveCursor(ctx, req.(*CursorPoint))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Input_CursorPosition_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(Empty)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InputServer).CursorPosition(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Input_CursorPosition_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InputServer).CursorPosition(ctx, req.(*Empty))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Input_HasAccessibility_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AccessibilityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(InputServer).HasAccessibility(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Input_HasAccessibility_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(InputServer).HasAccessibility(ctx, req.(*AccessibilityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+// Input_ServiceDesc is the grpc.ServiceDesc for Input service.
+// It's only intended for direct use with grpc.RegisterService,
+// and not to be introspected or modified (even as a copy)
+var Input_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "aether.sys.v1.Input",
+	HandlerType: (*InputServer)(nil),
+	Methods: []grpc.MethodDesc{
+		{
+			MethodName: "TypeText",
+			Handler:    _Input_TypeText_Handler,
+		},
+		{
+			MethodName: "KeyChord",
+			Handler:    _Input_KeyChord_Handler,
+		},
+		{
+			MethodName: "Click",
+			Handler:    _Input_Click_Handler,
+		},
+		{
+			MethodName: "Scroll",
+			Handler:    _Input_Scroll_Handler,
+		},
+		{
+			MethodName: "MoveCursor",
+			Handler:    _Input_MoveCursor_Handler,
+		},
+		{
+			MethodName: "CursorPosition",
+			Handler:    _Input_CursorPosition_Handler,
+		},
+		{
+			MethodName: "HasAccessibility",
+			Handler:    _Input_HasAccessibility_Handler,
+		},
+	},
+	Streams:  []grpc.StreamDesc{},
+	Metadata: "aether_sys.proto",
+}
+
+const (
 	Health_Check_FullMethodName = "/aether.sys.v1.Health/Check"
 )
 

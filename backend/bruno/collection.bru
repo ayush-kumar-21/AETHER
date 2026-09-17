@@ -1,29 +1,25 @@
-auth {
-  mode: bearer
-}
-
-auth:bearer {
-  token: {{process.env.HF_TOKEN}}
-}
-
 docs {
-  # aether-hf
+  # aether
 
   Aether has no HTTP surface of its own — the frontend spawns the backend and
-  they speak JSON lines over stdio (see `brain/protocol`). The only HTTP the
-  app makes is *outbound*, to the Hugging Face router, and that is what this
-  collection exercises: the same endpoint, headers and payload shape that
-  `brain/hf`'s complete() builds.
+  they speak JSON lines over stdio (see `backend/protocol`). Models run
+  locally through Ollama, which the backend calls directly over loopback
+  HTTP; there is no outbound credential to exercise from here.
 
-  Run them in order. Each one isolates a different failure the app reports as
-  "no answer":
+  This collection drives the *app* through a local proxy that spawns the
+  backend the same way the Flutter frontend does and relays JSON lines over
+  its pipes, so these exercise the real backend rather than a parallel HTTP
+  implementation of it. From the repo root:
 
-  1. Token   — is HF_TOKEN valid and does it carry Inference Providers rights
-  2. Chat    — is the chat slot's model reachable on your account
-  3. JSON    — does the reasoning slot honour response_format + reasoning_effort
-  4. Vision  — does the vision slot accept a `data:` image and read pixels
+      ./run.sh proxy
 
-  The token is read from `.env` via the symlinked `.env` here, so it is
-  never written into a `.bru` file. Model ids come from the `hf` environment and
-  must match `brain/config` (or whatever AETHER_*_MODEL you set).
+  Run them in order:
+
+  1. App health — is the proxy up and the backend child alive
+  2. App ping   — does the stdin/stdout loop round-trip at all
+  3. App task   — does a real task reach the models and come back answered
+
+  If a task fails to answer, check that Ollama is running (`ollama serve`)
+  and that the configured slots have actually been pulled (`ollama list`)
+  before suspecting the app.
 }

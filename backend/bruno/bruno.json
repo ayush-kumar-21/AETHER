@@ -1,6 +1,6 @@
 {
   "version": "1",
-  "name": "aether-hf",
+  "name": "aether",
   "type": "collection",
   "ignore": ["node_modules", ".git"]
 }

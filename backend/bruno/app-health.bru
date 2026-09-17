@@ -1,7 +1,7 @@
 meta {
-  name: 5 App health
+  name: 1 App health
   type: http
-  seq: 5
+  seq: 1
 }
 
 get {
@@ -16,8 +16,8 @@ assert {
 }
 
 docs {
-  From here down the requests drive the *app*, not Hugging Face. They need the
-  proxy running — from the repo root:
+  These requests drive the *app* through a local proxy — see collection.bru.
+  They need it running — from the repo root:
 
       ./run.sh proxy
 

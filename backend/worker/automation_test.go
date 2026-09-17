@@ -23,7 +23,7 @@ func TestTheModelIsAskedToBreakDownWhatTheRegexCouldNot(t *testing.T) {
 		            {"action":"done","text":"played it"}]}`,
 	}}
 	w, _ := newTestWorker(t, Options{})
-	w.reason = visionClient(t, model)
+	w.reason = plannerClient(t, model)
 
 	if left := w.planRemainder("play a hindi song"); left != "" {
 		t.Errorf("remainder = %q, want empty — the plan claimed done", left)
@@ -46,7 +46,7 @@ func TestAPlanThatRunsOutStillHandsTheGoalOn(t *testing.T) {
 		`{"steps":[{"action":"wait","seconds":0,"reasoning":"settle"}]}`,
 	}}
 	w, rec := newTestWorker(t, Options{})
-	w.reason = visionClient(t, model)
+	w.reason = plannerClient(t, model)
 	// A plan with no "done" says there is more to do than it could see, which
 	// is Complex by definition and now goes through the approval gate. Approve
 	// it — what this test pins is where the leftover goes, not the gate.
@@ -62,7 +62,7 @@ func TestAPlanThatRunsOutStillHandsTheGoalOn(t *testing.T) {
 func TestNoStepsLeavesTheGoalUntouched(t *testing.T) {
 	model := &scriptedModel{replies: []string{`{"steps":[]}`}}
 	w, _ := newTestWorker(t, Options{})
-	w.reason = visionClient(t, model)
+	w.reason = plannerClient(t, model)
 
 	if left := w.planRemainder("play a hindi song"); left != "play a hindi song" {
 		t.Errorf("remainder = %q, want the goal untouched", left)

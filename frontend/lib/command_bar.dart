@@ -295,10 +295,11 @@ class CommandBarState extends State<CommandBar> with TickerProviderStateMixin {
         _onError(text);
 
       case 'ready':
-        if (event['has_token'] != true) {
+        if (event['models_ready'] != true) {
           _setStatus(
-            'No Hugging Face token found — Aether can still run deterministic '
-            'automation, but it cannot converse or read the screen.',
+            'No local model reachable — check that `ollama serve` is running '
+            'and that `ollama list` shows the models in .env, tag included. '
+            'Automation that needs no model still works.',
             'ink_dim',
           );
         }

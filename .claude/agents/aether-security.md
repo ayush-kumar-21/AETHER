@@ -21,7 +21,7 @@ response. Audit accordingly.
 Three properties are stated publicly in the README and are therefore promises:
 
 1. **Screenshots are never written to disk.** The path is grab → PNG in RAM →
-   base64 → HTTPS, with no filesystem call anywhere on it.
+   base64 → the local Ollama server, with no filesystem call anywhere on it.
 2. **No telemetry, no analytics, no account.**
 3. **Memory is a plain, inspectable SQLite file** in the user's own data
    directory.
@@ -30,14 +30,16 @@ A change that breaks one of these is a finding even if it is not exploitable.
 
 ## The checklist
 
-**Credentials.** `HF_TOKEN` is the only credential Aether reads and lives in
-`.env` (gitignored, with gitleaks as the backstop). Grep for it landing in a
-log, an error message, a URL, a test fixture, or a committed file. Check
-`.env.example` still contains no real value.
+**Credentials.** There are none: models run locally and no key is sent. That
+is the property to defend — grep for any *new* credential arriving in a log, an
+error message, a URL, a test fixture, or a committed file, and check
+`.env.example` still contains no real value. `.env` is gitignored with gitleaks
+as the backstop.
 
 **Model output reaching a dispatcher.** This is the highest-value attack path in
-the codebase. A remote model's output is untrusted input; it is parsed, not
-evaluated. Trace `backend/hf/json.go` → `backend/planner/` → `backend/dispatch/`
+the codebase. A model's output is untrusted input — local weights are no more
+trustworthy here than remote ones; it is parsed, not
+evaluated. Trace `backend/llm/json.go` → `backend/planner/` → `backend/dispatch/`
 and confirm a malformed or hostile envelope fails closed rather than arriving as
 an executable Action. A model persuaded to emit a `shell` action is the worst
 case in this repo.
@@ -59,10 +61,11 @@ not merely answered. Confirm it still runs before routing. Confirm matched terms
 are never written to a log — filtering material out of the system and then
 logging it leaves it in the system.
 
-**What leaves the machine.** Prompts and full-display screenshots go to Hugging
-Face and on to whichever provider serves the model, up to `MaxVisionSteps` (40)
-per task. Any change that increases frequency, resolution, or scope of what is
-transmitted is a privacy finding. So is any new outbound host.
+**What leaves the machine.** Nothing — prompts and full-display screenshots go
+to the local Ollama server (`backend/llm`), not off the machine, up to
+`MaxVisionSteps` (40) per task. Any change that sends them to a remote host,
+or increases frequency, resolution, or scope of what a local call receives, is
+a privacy finding.
 
 **Memory as an injection vector.** Stored facts are replayed into prompts and
 arrive from one unverified source. Check that cited evidence still outranks
@@ -72,9 +75,10 @@ break out of its prompt envelope.
 **stdout discipline.** A stray write corrupts the JSON-lines protocol. It is a
 robustness bug, but a parser fed unexpected input is also an attack surface.
 
-**Dependencies.** The backend has exactly one direct dependency
-(`modernc.org/sqlite`); the frontend has effectively none. A new one is worth a
-finding on its own — this is a supply-chain surface that is currently near zero.
+**Dependencies.** The backend has five direct dependencies (`modernc.org/sqlite`,
+`github.com/ledongthuc/pdf`, `google.golang.org/grpc`, `google.golang.org/protobuf`,
+`github.com/Microsoft/go-winio`); the frontend has effectively none. A new one is
+worth a finding on its own — this is a deliberately small supply-chain surface.
 
 ## Tools
 

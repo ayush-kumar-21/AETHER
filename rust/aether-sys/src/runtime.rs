@@ -26,8 +26,10 @@ pub async fn serve(
 
     use crate::apps_service::AppsService;
     use crate::health::HealthService;
+    use crate::input_service::InputService;
     use crate::proto::apps_server::AppsServer;
     use crate::proto::health_server::HealthServer;
+    use crate::proto::input_server::InputServer;
     use crate::proto::voice_server::VoiceServer;
     use crate::voice_service::VoiceService;
 
@@ -68,6 +70,7 @@ pub async fn serve(
     Server::builder()
         .add_service(HealthServer::new(HealthService))
         .add_service(AppsServer::new(AppsService::new()))
+        .add_service(InputServer::new(InputService))
         .add_service(VoiceServer::new(VoiceService::new(models_dir)))
         .serve_with_incoming_shutdown(UnixListenerStream::new(listener), shutdown)
         .await?;
@@ -95,8 +98,10 @@ pub async fn serve(
 
     use crate::apps_service::AppsService;
     use crate::health::HealthService;
+    use crate::input_service::InputService;
     use crate::proto::apps_server::AppsServer;
     use crate::proto::health_server::HealthServer;
+    use crate::proto::input_server::InputServer;
     use crate::proto::voice_server::VoiceServer;
     use crate::voice_service::VoiceService;
 
@@ -144,6 +149,7 @@ pub async fn serve(
     Server::builder()
         .add_service(HealthServer::new(HealthService))
         .add_service(AppsServer::new(AppsService::new()))
+        .add_service(InputServer::new(InputService))
         .add_service(VoiceServer::new(VoiceService::new(models_dir)))
         .serve_with_incoming_shutdown(ReceiverStream::new(rx), shutdown)
         .await?;

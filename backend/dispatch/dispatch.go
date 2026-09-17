@@ -137,6 +137,8 @@ func (d *Dispatcher) Do(action Action) string {
 		return d.wait(action)
 	case "shell":
 		return d.shell(action)
+	case "search_files":
+		return d.searchFiles(action)
 	case "launch":
 		return d.launch(action)
 	case "open_url":

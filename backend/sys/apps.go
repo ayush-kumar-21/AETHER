@@ -261,43 +261,13 @@ func ResolveApp(name string) (string, bool) {
 	return ResolveIn(InstalledApps(), name)
 }
 
-// FrontmostMatches reports whether name is the application in front.
-//
-// Substring in both directions: the user says "chrome" for "Google Chrome",
-// and a process occasionally reports a suffix the user would never type.
-func FrontmostMatches(name string) bool {
-	front, wanted := Fold(FrontmostApp()), Fold(name)
-	if front == "" || wanted == "" {
-		return false
-	}
-	return strings.Contains(front, wanted) || strings.Contains(wanted, front)
-}
-
-// WaitUntilFrontmost blocks until name is frontmost, or timeout elapses.
-//
-// This is the post-condition for a launch: without it the next step types into
-// whatever is still in front, which is the most common way a plan goes wrong
-// after step one.
-//
-// One call rather than a poll loop — the deadline lives in the sidecar, which
-// polls locally where a frontmost check costs fractions of a millisecond.
-func WaitUntilFrontmost(name string, timeout time.Duration) bool {
-	apps, err := client()
-	if err != nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout+2*time.Second)
-	defer cancel()
-
-	result, err := apps.WaitFrontmost(ctx, &pb.WaitRequest{
-		FoldedName: Fold(name),
-		TimeoutMs:  timeout.Milliseconds(),
-	})
-	if err != nil {
-		return false
-	}
-	return result.GetMatched()
-}
+// Waiting for an app to reach the front is deliberately not done here. The
+// sidecar's Launch already blocks until the app is frontmost before it
+// returns (see rust/aether-sys/src/apps_service.rs), so a Go-side wait would
+// be a second implementation of a post-condition the sidecar already
+// guarantees — and one that folds names in a second place, free to drift from
+// the Rust copy. The WaitFrontmost RPC remains in the contract for a caller
+// that needs the wait on its own; nothing in Go needs it today.
 
 // Launch brings name to the front, starting it if necessary.
 //

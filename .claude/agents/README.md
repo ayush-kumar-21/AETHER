@@ -14,7 +14,7 @@ Every path in the repo has exactly one writer.
 | `aether-brain` | `backend/worker/`, `backend/planner/` | opus | ~3.3k |
 | `aether-language` | `backend/msgintent/`, `safety/`, `claims/`, `relevance/`, `similar/` | opus | ~1.7k |
 | `aether-train` | `python/`, `backend/classifier/` | sonnet | ~1.4k |
-| `aether-models` | `backend/hf/`, `rag/`, `config/`, `bruno/` | sonnet | ~3.1k |
+| `aether-models` | `backend/llm/`, `rag/`, `config/`, `bruno/` | sonnet | ~3.1k |
 | `aether-os` | `backend/sys/` **except** `client.go`, `dispatch/`, `syscmd/`, `skills/`, `shortcuts/` | opus | ~4.8k |
 | `aether-rust` | `rust/`, `proto/`, `backend/sys/client.go` | opus | — |
 | `aether-memory` | `backend/memory/`, `facts/` | sonnet | ~1.4k |

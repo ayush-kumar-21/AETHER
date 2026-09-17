@@ -52,11 +52,11 @@ type prediction struct {
 // though it is != GeneralChat — automation routing would die with no
 // visible error. Version guards the same class of silent-corruption risk
 // for the export format itself.
-func validate(m *model) {
+func validate(m *model, labels int) {
 	if len(m.Indices) != len(m.Weights) {
 		panic("classifier: model.json has mismatched indices and weights")
 	}
-	if len(m.Bias) != len(names) {
+	if len(m.Bias) != labels {
 		panic("classifier: model.json has wrong number of bias entries")
 	}
 	for _, row := range m.Weights {
@@ -75,7 +75,7 @@ var loaded = sync.OnceValue(func() *model {
 	if err := json.Unmarshal(modelJSON, &m); err != nil {
 		panic("classifier: embedded model.json is unparseable: " + err.Error())
 	}
-	validate(&m)
+	validate(&m, len(names))
 	m.table = make(map[uint32][]float64, len(m.Indices))
 	for i, idx := range m.Indices {
 		m.table[idx] = m.Weights[i]

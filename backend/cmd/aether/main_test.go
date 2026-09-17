@@ -1,11 +1,58 @@
 package main
 
 import (
+	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
+
+// TestOnlyANonLoopbackModelHostWarns covers the one setting that can quietly
+// falsify the product's headline privacy claim. Getting this backwards in
+// either direction is bad: a false warning on the default localhost teaches
+// users to ignore it, and a missed one means prompts and full-display
+// screenshots leave the machine with nothing said.
+func TestOnlyANonLoopbackModelHostWarns(t *testing.T) {
+	var logged strings.Builder
+	previous := log.Writer()
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(previous) })
+
+	quiet := []string{
+		"http://localhost:11434/v1",
+		"http://127.0.0.1:11434/v1",
+		"http://[::1]:11434/v1",
+	}
+	for _, host := range quiet {
+		logged.Reset()
+		warnIfModelHostIsRemote(host)
+		if logged.Len() != 0 {
+			t.Errorf("%s warned, but it is this machine: %s", host, logged.String())
+		}
+	}
+
+	loud := []string{
+		"http://192.168.1.50:11434/v1",
+		"https://ollama.example.com/v1",
+	}
+	for _, host := range loud {
+		logged.Reset()
+		warnIfModelHostIsRemote(host)
+		if !strings.Contains(logged.String(), "not this machine") {
+			t.Errorf("%s did not warn; prompts and screenshots would leave "+
+				"the machine silently", host)
+		}
+	}
+
+	// Only the unencrypted case earns the clear-text sentence.
+	logged.Reset()
+	warnIfModelHostIsRemote("https://ollama.example.com/v1")
+	if strings.Contains(logged.String(), "clear text") {
+		t.Error("an https host was described as clear text")
+	}
+}
 
 // TestSidecarBinaryPathHonoursTheEnvOverride covers the AETHER_SYS_BIN
 // override the spec asks for: a development build that lives somewhere other
@@ -28,6 +75,25 @@ func TestSidecarBinaryPathFallsBackToDebugBuild(t *testing.T) {
 	got := sidecarBinaryPath()
 	if !strings.Contains(got, "target") || !strings.Contains(got, "debug") {
 		t.Errorf("sidecarBinaryPath() fallback = %q, want it to point at target/debug", got)
+	}
+}
+
+// TestSidecarBinaryPathFallbackMatchesRepoLayout covers a regression that the
+// substring check above missed for a long time: the fallback had one extra
+// ".." and pointed a level above the repo entirely. Both run.sh and the
+// frontend (backend.dart's _findBackendDir) launch the backend with its
+// working directory set to backend/ — rust/ is backend's sibling, one level
+// up, not two — so the fallback must resolve exactly there.
+func TestSidecarBinaryPathFallbackMatchesRepoLayout(t *testing.T) {
+	os.Unsetenv("AETHER_SYS_BIN")
+	name := "aether-sys"
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	if want := filepath.Join("..", "rust", "target", "debug", name); sidecarBinaryPath() != want {
+		t.Errorf("sidecarBinaryPath() fallback = %q, want %q relative to backend/ "+
+			"(the working directory run.sh and the frontend actually use)",
+			sidecarBinaryPath(), want)
 	}
 }
 

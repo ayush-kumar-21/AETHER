@@ -8,14 +8,41 @@ package shortcuts
 // a web page being up, it would put unreviewed text into a prompt that drives
 // the user's keyboard, and it would make a bad row impossible to catch in
 // review. Every row below was checked against the vendor's own documentation
-// (Apple HT201236 / support.apple.com/102650, Microsoft's "Keyboard shortcuts
-// in Windows", and help.gnome.org's shell-keyboard-shortcuts) and then written
-// out by hand in the dispatcher's own syntax.
+// (Apple HT201236 / support.apple.com/102650 and support.apple.com/guide/safari,
+// Microsoft's "Keyboard shortcuts in Windows", "...in Word" and "...in Excel",
+// Google's Chrome Help keyboard-shortcuts page, and help.gnome.org's
+// shell-keyboard-shortcuts) and then written out by hand in the dispatcher's
+// own syntax.
+//
+// An app-specific row (Word, Excel, Chrome, Safari, Finder) names the app in
+// Does, the same way the original Finder rows already did — there is no
+// per-app field, so that sentence is the only thing standing between the
+// model and pressing an Excel chord with a browser in front. Two real
+// constraints shaped what could go in at all:
+//
+//   - The table is flat per platform, one entry per chord (see
+//     TestNoDuplicateChordsWithinAPlatform) — a chord already claimed by one
+//     app is not available to another, no matter how well documented the
+//     second binding is. Several genuine Word/Excel shortcuts lost this way
+//     were dropped rather than double-booked; where the vendor also
+//     documents a Ctrl-based alternative for Mac (several Excel commands
+//     do), that alternative was used instead to dodge the collision, and
+//     that substitution is called out per row below.
+//   - Only keys sys.AvailableKeys actually knows how to press belong here
+//     (see TestEverySeededKeyCanActuallyBePressed) — no bracket, semicolon,
+//     quote or backtick keys exist in that table today, which is why, for
+//     instance, Excel's Insert Date (Ctrl+;) and Word's real indent
+//     shortcuts that use them could not be included. A few more were left
+//     out even though every key exists and the vendor page lists them,
+//     because the OS is known to intercept the same chord first on a
+//     default install (bare F11 for Mission Control's Show Desktop, Ctrl+
+//     Space for the input-source switcher) — a shortcut that sometimes does
+//     something else entirely is worse than no shortcut.
 //
 // SeedVersion must be bumped whenever this table changes; the store re-seeds
 // when the version it finds on disk is older. Without it a user who upgraded
 // would keep whatever was seeded on first run forever.
-const SeedVersion = 1
+const SeedVersion = 2
 
 // Keys are written exactly as the dispatcher parses them — lowercase names
 // joined by "+", modifiers first. A shortcut naming a key sys.AvailableKeys
@@ -71,6 +98,79 @@ var seed = []Shortcut{
 	{"Darwin", "escape", "dismiss a dialog, menu or sheet without acting", "dialog"},
 	{"Darwin", "enter", "confirm the focused button in a dialog", "dialog"},
 
+	// System-wide text editing (Apple HT201236 / support.apple.com/102650).
+	// Bold/underline only — Italic is Cmd+I, already claimed by Finder's
+	// "get info" above, and a chord cannot mean two things.
+	{"Darwin", "cmd+b", "make the selection bold", "format"},
+	{"Darwin", "cmd+u", "underline the selection", "format"},
+	{"Darwin", "cmd+k", "add a link to the selection", "format"},
+	{"Darwin", "option+delete", "delete the word to the left of the cursor", "edit"},
+	{"Darwin", "ctrl+cmd+d", "show or hide the definition of the selected word", "edit"},
+
+	// Finder (support.apple.com/102650). Cmd+Up/Down for document start/end
+	// and Cmd+Delete for Trash are already covered above.
+	{"Darwin", "cmd+d", "duplicate the selected files", "files"},
+	{"Darwin", "cmd+y", "use Quick Look to preview the selected files", "files"},
+	{"Darwin", "cmd+1", "view the Finder window as icons", "view"},
+	{"Darwin", "cmd+2", "view the Finder window as a list", "view"},
+	{"Darwin", "cmd+3", "view the Finder window in columns", "view"},
+	{"Darwin", "cmd+option+n", "create a new Smart Folder in Finder", "files"},
+
+	// Word (Microsoft's "Keyboard shortcuts in Word", Mac section). Save,
+	// Save As, Print, Find and New are already covered by the generic
+	// document rows above. Cmd+I for Italic, Cmd+L/Cmd+R for align
+	// left/right, and the font-size pair (Cmd+Shift+</>) collide with rows
+	// already claimed elsewhere and were dropped rather than double-booked.
+	{"Darwin", "cmd+shift+x", "strikethrough the selection in Word", "format"},
+	{"Darwin", "cmd+shift+minus", "make the selection superscript in Word", "format"},
+	{"Darwin", "shift+f3", "cycle the capitalisation of the selection in Word", "edit"},
+	{"Darwin", "cmd+e", "centre the paragraph in Word", "format"},
+	{"Darwin", "cmd+j", "justify the paragraph in Word", "format"},
+	{"Darwin", "cmd+option+a", "insert a comment in Word", "document"},
+	{"Darwin", "cmd+option+f", "insert a footnote in Word", "document"},
+	{"Darwin", "ctrl+h", "find and replace in Word", "find"},
+	{"Darwin", "cmd+option+g", "go to a specific page in Word", "navigation"},
+	{"Darwin", "f7", "check spelling and grammar in Word", "edit"},
+	{"Darwin", "cmd+shift+l", "start a bulleted list in Word", "edit"},
+	{"Darwin", "cmd+return", "insert a page break in Word", "document"},
+	{"Darwin", "cmd+shift+e", "toggle Track Changes in Word", "edit"},
+	{"Darwin", "ctrl+shift+m", "increase the paragraph's indent in Word", "format"},
+	{"Darwin", "cmd+shift+m", "decrease the paragraph's indent in Word", "format"},
+
+	// Excel (Microsoft's "Keyboard shortcuts in Excel", Mac section). Bold
+	// and Underline are the system-wide rows above; Cmd+D fill-down, Cmd+R
+	// fill-right, Cmd+1 Format Cells, Cmd+T create-table and Cmd+Shift+T
+	// AutoSum all collide with rows claimed elsewhere (Finder duplicate,
+	// browser reload, Finder icon view, browser new tab, browser reopen
+	// tab) — used the Ctrl-based Mac alternative Microsoft documents for
+	// each instead. F11 alone (create a chart) was dropped: it is Mission
+	// Control's Show Desktop key on a default Mac.
+	{"Darwin", "shift+f11", "insert a new worksheet in Excel", "document"},
+	{"Darwin", "ctrl+d", "fill down: copy the top cell into the selected range in Excel", "edit"},
+	{"Darwin", "ctrl+r", "fill right: copy the left cell into the selected range in Excel", "edit"},
+	{"Darwin", "ctrl+shift+equal", "insert blank cells, shifting the rest, in Excel", "edit"},
+	{"Darwin", "ctrl+minus", "delete the selected cells in Excel", "edit"},
+	{"Darwin", "ctrl+1", "open the Format Cells dialog in Excel", "dialog"},
+	{"Darwin", "shift+f2", "insert a note on the selected cell in Excel", "document"},
+	{"Darwin", "ctrl+l", "define a named range in Excel", "document"},
+	{"Darwin", "ctrl+option+f9", "recalculate every open workbook in Excel", "document"},
+	{"Darwin", "shift+space", "select the entire row in Excel", "edit"},
+	{"Darwin", "ctrl+t", "create a table from the selected range in Excel", "edit"},
+	{"Darwin", "cmd+shift+f", "apply or remove AutoFilter in Excel", "edit"},
+
+	// Chrome (Google's Chrome Help keyboard-shortcuts page). New Incognito
+	// window (Cmd+Shift+N) collides with Finder's new-folder chord above and
+	// was dropped rather than double-booked.
+	{"Darwin", "cmd+option+i", "open Developer Tools in Chrome", "browser"},
+	{"Darwin", "cmd+option+u", "view the page source in Chrome", "browser"},
+	{"Darwin", "cmd+shift+j", "open the Downloads page in Chrome", "browser"},
+	{"Darwin", "cmd+option+b", "open the Bookmarks manager in Chrome", "browser"},
+
+	// Safari (support.apple.com/guide/safari). Tab overview (Shift-Cmd-\)
+	// needs a backslash key sys.AvailableKeys does not have, so it was left
+	// out rather than mis-bound to a nearby key.
+	{"Darwin", "ctrl+cmd+2", "show or hide the Reading List sidebar in Safari", "browser"},
+
 	// -------------------------------------------------------------- Windows
 	{"Windows", "ctrl+c", "copy the selection", "clipboard"},
 	{"Windows", "ctrl+x", "cut the selection", "clipboard"},
@@ -120,6 +220,15 @@ var seed = []Shortcut{
 	{"Windows", "escape", "dismiss a dialog or menu without acting", "dialog"},
 	{"Windows", "enter", "confirm the focused button in a dialog", "dialog"},
 
+	// Bold/Italic/Underline: the one Office/text-editing convention confident
+	// enough to add without a Windows-specific vendor pass of its own — it is
+	// the same chord Microsoft documents for Word on Windows as on Mac.
+	// Deeper Word/Excel/browser parity for Windows needs that pass and was
+	// deliberately left for later rather than guessed.
+	{"Windows", "ctrl+b", "make the selection bold", "format"},
+	{"Windows", "ctrl+i", "make the selection italic", "format"},
+	{"Windows", "ctrl+u", "underline the selection", "format"},
+
 	// ---------------------------------------------------------------- Linux
 	{"Linux", "ctrl+c", "copy the selection", "clipboard"},
 	{"Linux", "ctrl+x", "cut the selection", "clipboard"},
@@ -159,4 +268,10 @@ var seed = []Shortcut{
 	{"Linux", "end", "move the cursor to the end of the line", "navigation"},
 	{"Linux", "escape", "dismiss a dialog or menu without acting", "dialog"},
 	{"Linux", "enter", "confirm the focused button in a dialog", "dialog"},
+
+	// Same convention as the Windows block above — LibreOffice and GTK/Qt
+	// text widgets honour it too. Deeper parity left for later.
+	{"Linux", "ctrl+b", "make the selection bold", "format"},
+	{"Linux", "ctrl+i", "make the selection italic", "format"},
+	{"Linux", "ctrl+u", "underline the selection", "format"},
 }

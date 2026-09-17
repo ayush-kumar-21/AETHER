@@ -10,7 +10,7 @@ import (
 
 	"github.com/azuredrive/aether/backend/config"
 	"github.com/azuredrive/aether/backend/dispatch"
-	"github.com/azuredrive/aether/backend/hf"
+	"github.com/azuredrive/aether/backend/llm"
 	"github.com/azuredrive/aether/backend/protocol"
 	"github.com/azuredrive/aether/backend/sys"
 )
@@ -250,7 +250,7 @@ func ringMoved(ring []sys.Screenshot) bool {
 // out of legibility, a progress figure counts up — so exact equality would
 // report "the screen changed" on every step forever, the stall budget would
 // never fire again, and a run clicking a dead control would only end by
-// exhausting all forty steps one cloud round-trip at a time.
+// exhausting all forty steps one full vision inference at a time.
 //
 // High enough that a real click — which opens a menu, swaps a pane, or moves
 // focus — always lands well below it.
@@ -310,9 +310,18 @@ func alreadyClicked(history []string, label string) bool {
 
 // decideAction chooses the next action, preferring the screen-driven path.
 //
-// Falls back to the same model picking blind from the label list when the
-// capture failed or the vision call came back empty — worse, because a list of
-// strings cannot say which window is on top, but still working.
+// Three paths, each covering a failure the one above it cannot:
+//
+//  1. Two models. The vision model describes the screen; the reasoning model
+//     decides from that description. Each does the half it is actually good
+//     at — see llm.DescribeScreen for the failures that motivated splitting
+//     them.
+//  2. One model. The vision model both sees and decides. Used when the
+//     reasoning model produced nothing from a perfectly good description,
+//     which is a different fault from the vision model producing nothing.
+//  3. No image at all: the capture failed, and the label list is all that is
+//     left. Worse, because a list of strings cannot say which window is on
+//     top, but still working.
 func (w *Worker) decideAction(goal string, shot sys.Screenshot, elements []sys.UIElement,
 	history []string, stepNum int, frontApp string) dispatch.Action {
 
@@ -321,17 +330,33 @@ func (w *Worker) decideAction(goal string, shot sys.Screenshot, elements []sys.U
 	// An empty Base64 is a failed capture: the caller logged the reason and
 	// carried on, and there is no image to reason about.
 	if w.vision.Available() && shot.Base64 != "" {
-		w.emit(protocol.Status(fmt.Sprintf("Analysing the screen (%d/%d)…",
+		w.emit(protocol.Status(fmt.Sprintf("Reading the screen (%d/%d)…",
 			stepNum, config.MaxVisionSteps)))
 
+		shortcuts, commands := w.shortcutsFor(goal), w.commandsFor(goal)
+		past, memory := strings.Join(history, "\n"), w.recall(goal)
+
+		if screen := w.vision.DescribeScreen(goal, shot, elementsText); screen != "" {
+			w.emit(protocol.Status(fmt.Sprintf("Working out the next step (%d/%d)…",
+				stepNum, config.MaxVisionSteps)))
+			if raw := w.reason.DecideFromScreen(goal, screen, elementsText,
+				shortcuts, commands, past, memory); raw != nil {
+				action := dispatch.Action(raw)
+				// Coordinates came from the description, which was read off
+				// *this* capture, so they convert against it while it is still
+				// in scope — the caller sees logical points and nothing
+				// downstream has to know that HiDPI displays exist.
+				toLogicalCoords(action, shot)
+				return action
+			}
+			log.Print("[aether] the screen was described but no action came back — " +
+				"asking the vision model to decide directly")
+		}
+
 		raw := w.vision.DecideNextAction(goal, shot, elementsText,
-			w.shortcutsFor(goal), w.commandsFor(goal), strings.Join(history, "\n"), w.recall(goal))
+			shortcuts, commands, past, memory)
 		if raw != nil {
 			action := dispatch.Action(raw)
-			// Any coordinates in the reply were read off *this* capture, so
-			// they are converted while it is still in scope — the caller sees
-			// logical points and nothing downstream has to know that HiDPI
-			// displays exist.
 			toLogicalCoords(action, shot)
 			return action
 		}
@@ -439,6 +464,20 @@ func (w *Worker) perform(action dispatch.Action, elements []sys.UIElement,
 		if where == "" {
 			where = "(nothing named)"
 		}
+	} else if kind == "search_files" {
+		// Neither an element index nor a screen coordinate means anything for
+		// a filesystem query — nothing about it is on screen at all.
+		where = action.Str("kind")
+		if text := action.Str("text"); text != "" {
+			if where != "" {
+				where += " \"" + text + "\""
+			} else {
+				where = text
+			}
+		}
+		if where == "" {
+			where = "files"
+		}
 	} else {
 		idx, hasIdx := action.Int("index")
 		if target, found := sys.ElementAt(elements, idx); hasIdx && found {
@@ -527,7 +566,7 @@ var digits = regexp.MustCompile(`\d+`)
 // pickElement asks the text model to choose from a numbered list.
 func (w *Worker) pickElement(elements []sys.UIElement, goal string) (sys.UIElement, bool) {
 	if !w.reason.Available() {
-		log.Print("[aether] no Groq API key — cannot pick an element by text")
+		log.Print("[aether] no reasoning engine — cannot pick an element by text")
 		return sys.UIElement{}, false
 	}
 
@@ -538,10 +577,10 @@ func (w *Worker) pickElement(elements []sys.UIElement, goal string) (sys.UIEleme
 			`{"action":"click","text":"<element number>","reasoning":"why"}`,
 		goal, sys.FormatElements(elements))
 
-	action := w.reason.Infer([]hf.Message{
-		hf.TextMessage("system", "You help pick UI elements to click. Output only JSON."),
-		hf.TextMessage("user", prompt),
-	}, true, config.HFMaxOutputTokens)
+	action := w.reason.Infer([]llm.Message{
+		llm.TextMessage("system", "You help pick UI elements to click. Output only JSON."),
+		llm.TextMessage("user", prompt),
+	}, true, config.MaxOutputTokens)
 
 	// Rendered as a string first: a model that answers with a bare number
 	// produces a JSON number here, and the digit scan only works on text.

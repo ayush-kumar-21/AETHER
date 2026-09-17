@@ -550,6 +550,386 @@ func (x *HealthStatus) GetPlatform() string {
 	return ""
 }
 
+// Synthetic keyboard and mouse input.
+//
+// Moving here from the Go/Objective-C cgo path (backend/sys/input_darwin.m)
+// puts every OS actuation in one supervised process. It also fails in the
+// right direction: if the sidecar is not running, no synthetic input can be
+// produced at all, so an automation run cannot half-execute against a desktop
+// the user is still using.
+//
+// The kill switch deliberately did NOT move. It stays in-process in Go so
+// that stopping a run never depends on the process doing the run being
+// healthy — and Go can always terminate this one outright.
+//
+// The surface mirrors exactly what backend/sys/input_darwin.go calls, and
+// nothing more. In particular there is no composite "glide to this point"
+// call: the dispatcher checks the kill switch between every step of that
+// animation, and a 300ms movement this side could not interrupt would be the
+// one the comment in dispatch.click warns about — the kill switch fires, the
+// cursor keeps travelling, and the button is still pressed at the end of it.
+// Composites belong here only once the kill switch does.
+//
+// Media keys are deliberately absent. They are NSSystemDefined events rather
+// than keyboard events and are not reachable through the CGEvent
+// constructors, so they remain on the cgo path; an RPC that could only ever
+// answer Unimplemented would advertise a capability that does not exist.
+type TypeRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Text          string                 `protobuf:"bytes,1,opt,name=text,proto3" json:"text,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *TypeRequest) Reset() {
+	*x = TypeRequest{}
+	mi := &file_aether_sys_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TypeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TypeRequest) ProtoMessage() {}
+
+func (x *TypeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TypeRequest.ProtoReflect.Descriptor instead.
+func (*TypeRequest) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *TypeRequest) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+type ChordRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Keycode       uint32                 `protobuf:"varint,1,opt,name=keycode,proto3" json:"keycode,omitempty"`
+	Flags         uint64                 `protobuf:"varint,2,opt,name=flags,proto3" json:"flags,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ChordRequest) Reset() {
+	*x = ChordRequest{}
+	mi := &file_aether_sys_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ChordRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ChordRequest) ProtoMessage() {}
+
+func (x *ChordRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ChordRequest.ProtoReflect.Descriptor instead.
+func (*ChordRequest) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ChordRequest) GetKeycode() uint32 {
+	if x != nil {
+		return x.Keycode
+	}
+	return 0
+}
+
+func (x *ChordRequest) GetFlags() uint64 {
+	if x != nil {
+		return x.Flags
+	}
+	return 0
+}
+
+type ClickRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	X             float64                `protobuf:"fixed64,1,opt,name=x,proto3" json:"x,omitempty"`
+	Y             float64                `protobuf:"fixed64,2,opt,name=y,proto3" json:"y,omitempty"`
+	Button        int32                  `protobuf:"varint,3,opt,name=button,proto3" json:"button,omitempty"`
+	Count         int32                  `protobuf:"varint,4,opt,name=count,proto3" json:"count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClickRequest) Reset() {
+	*x = ClickRequest{}
+	mi := &file_aether_sys_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClickRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClickRequest) ProtoMessage() {}
+
+func (x *ClickRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClickRequest.ProtoReflect.Descriptor instead.
+func (*ClickRequest) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ClickRequest) GetX() float64 {
+	if x != nil {
+		return x.X
+	}
+	return 0
+}
+
+func (x *ClickRequest) GetY() float64 {
+	if x != nil {
+		return x.Y
+	}
+	return 0
+}
+
+func (x *ClickRequest) GetButton() int32 {
+	if x != nil {
+		return x.Button
+	}
+	return 0
+}
+
+func (x *ClickRequest) GetCount() int32 {
+	if x != nil {
+		return x.Count
+	}
+	return 0
+}
+
+type ScrollRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Dx            int32                  `protobuf:"varint,1,opt,name=dx,proto3" json:"dx,omitempty"`
+	Dy            int32                  `protobuf:"varint,2,opt,name=dy,proto3" json:"dy,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScrollRequest) Reset() {
+	*x = ScrollRequest{}
+	mi := &file_aether_sys_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScrollRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScrollRequest) ProtoMessage() {}
+
+func (x *ScrollRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScrollRequest.ProtoReflect.Descriptor instead.
+func (*ScrollRequest) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ScrollRequest) GetDx() int32 {
+	if x != nil {
+		return x.Dx
+	}
+	return 0
+}
+
+func (x *ScrollRequest) GetDy() int32 {
+	if x != nil {
+		return x.Dy
+	}
+	return 0
+}
+
+type CursorPoint struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	X             float64                `protobuf:"fixed64,1,opt,name=x,proto3" json:"x,omitempty"`
+	Y             float64                `protobuf:"fixed64,2,opt,name=y,proto3" json:"y,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CursorPoint) Reset() {
+	*x = CursorPoint{}
+	mi := &file_aether_sys_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CursorPoint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CursorPoint) ProtoMessage() {}
+
+func (x *CursorPoint) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CursorPoint.ProtoReflect.Descriptor instead.
+func (*CursorPoint) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *CursorPoint) GetX() float64 {
+	if x != nil {
+		return x.X
+	}
+	return 0
+}
+
+func (x *CursorPoint) GetY() float64 {
+	if x != nil {
+		return x.Y
+	}
+	return 0
+}
+
+type AccessibilityRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Prompt        bool                   `protobuf:"varint,1,opt,name=prompt,proto3" json:"prompt,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccessibilityRequest) Reset() {
+	*x = AccessibilityRequest{}
+	mi := &file_aether_sys_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccessibilityRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccessibilityRequest) ProtoMessage() {}
+
+func (x *AccessibilityRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccessibilityRequest.ProtoReflect.Descriptor instead.
+func (*AccessibilityRequest) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *AccessibilityRequest) GetPrompt() bool {
+	if x != nil {
+		return x.Prompt
+	}
+	return false
+}
+
+type AccessibilityStatus struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Granted       bool                   `protobuf:"varint,1,opt,name=granted,proto3" json:"granted,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AccessibilityStatus) Reset() {
+	*x = AccessibilityStatus{}
+	mi := &file_aether_sys_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AccessibilityStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AccessibilityStatus) ProtoMessage() {}
+
+func (x *AccessibilityStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_aether_sys_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AccessibilityStatus.ProtoReflect.Descriptor instead.
+func (*AccessibilityStatus) Descriptor() ([]byte, []int) {
+	return file_aether_sys_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *AccessibilityStatus) GetGranted() bool {
+	if x != nil {
+		return x.Granted
+	}
+	return false
+}
+
 type AwaitRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Chord         string                 `protobuf:"bytes,1,opt,name=chord,proto3" json:"chord,omitempty"`
@@ -560,7 +940,7 @@ type AwaitRequest struct {
 
 func (x *AwaitRequest) Reset() {
 	*x = AwaitRequest{}
-	mi := &file_aether_sys_proto_msgTypes[10]
+	mi := &file_aether_sys_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -572,7 +952,7 @@ func (x *AwaitRequest) String() string {
 func (*AwaitRequest) ProtoMessage() {}
 
 func (x *AwaitRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_aether_sys_proto_msgTypes[10]
+	mi := &file_aether_sys_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -585,7 +965,7 @@ func (x *AwaitRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AwaitRequest.ProtoReflect.Descriptor instead.
 func (*AwaitRequest) Descriptor() ([]byte, []int) {
-	return file_aether_sys_proto_rawDescGZIP(), []int{10}
+	return file_aether_sys_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *AwaitRequest) GetChord() string {
@@ -611,7 +991,7 @@ type UtteranceText struct {
 
 func (x *UtteranceText) Reset() {
 	*x = UtteranceText{}
-	mi := &file_aether_sys_proto_msgTypes[11]
+	mi := &file_aether_sys_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -623,7 +1003,7 @@ func (x *UtteranceText) String() string {
 func (*UtteranceText) ProtoMessage() {}
 
 func (x *UtteranceText) ProtoReflect() protoreflect.Message {
-	mi := &file_aether_sys_proto_msgTypes[11]
+	mi := &file_aether_sys_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -636,7 +1016,7 @@ func (x *UtteranceText) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UtteranceText.ProtoReflect.Descriptor instead.
 func (*UtteranceText) Descriptor() ([]byte, []int) {
-	return file_aether_sys_proto_rawDescGZIP(), []int{11}
+	return file_aether_sys_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *UtteranceText) GetText() string {
@@ -655,7 +1035,7 @@ type SpeakRequest struct {
 
 func (x *SpeakRequest) Reset() {
 	*x = SpeakRequest{}
-	mi := &file_aether_sys_proto_msgTypes[12]
+	mi := &file_aether_sys_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -667,7 +1047,7 @@ func (x *SpeakRequest) String() string {
 func (*SpeakRequest) ProtoMessage() {}
 
 func (x *SpeakRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_aether_sys_proto_msgTypes[12]
+	mi := &file_aether_sys_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -680,7 +1060,7 @@ func (x *SpeakRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpeakRequest.ProtoReflect.Descriptor instead.
 func (*SpeakRequest) Descriptor() ([]byte, []int) {
-	return file_aether_sys_proto_rawDescGZIP(), []int{12}
+	return file_aether_sys_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *SpeakRequest) GetText() string {
@@ -700,7 +1080,7 @@ type SpeechAudio struct {
 
 func (x *SpeechAudio) Reset() {
 	*x = SpeechAudio{}
-	mi := &file_aether_sys_proto_msgTypes[13]
+	mi := &file_aether_sys_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -712,7 +1092,7 @@ func (x *SpeechAudio) String() string {
 func (*SpeechAudio) ProtoMessage() {}
 
 func (x *SpeechAudio) ProtoReflect() protoreflect.Message {
-	mi := &file_aether_sys_proto_msgTypes[13]
+	mi := &file_aether_sys_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -725,7 +1105,7 @@ func (x *SpeechAudio) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SpeechAudio.ProtoReflect.Descriptor instead.
 func (*SpeechAudio) Descriptor() ([]byte, []int) {
-	return file_aether_sys_proto_rawDescGZIP(), []int{13}
+	return file_aether_sys_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *SpeechAudio) GetAudio() []byte {
@@ -755,7 +1135,7 @@ type ModelProgress struct {
 
 func (x *ModelProgress) Reset() {
 	*x = ModelProgress{}
-	mi := &file_aether_sys_proto_msgTypes[14]
+	mi := &file_aether_sys_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -767,7 +1147,7 @@ func (x *ModelProgress) String() string {
 func (*ModelProgress) ProtoMessage() {}
 
 func (x *ModelProgress) ProtoReflect() protoreflect.Message {
-	mi := &file_aether_sys_proto_msgTypes[14]
+	mi := &file_aether_sys_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -780,7 +1160,7 @@ func (x *ModelProgress) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ModelProgress.ProtoReflect.Descriptor instead.
 func (*ModelProgress) Descriptor() ([]byte, []int) {
-	return file_aether_sys_proto_rawDescGZIP(), []int{14}
+	return file_aether_sys_proto_rawDescGZIP(), []int{21}
 }
 
 func (x *ModelProgress) GetModel() string {
@@ -858,7 +1238,27 @@ const file_aether_sys_proto_rawDesc = "" +
 	"\tfrontmost\x18\x02 \x01(\v2\x1b.aether.sys.v1.FrontmostAppR\tfrontmost\"D\n" +
 	"\fHealthStatus\x12\x18\n" +
 	"\aversion\x18\x01 \x01(\tR\aversion\x12\x1a\n" +
-	"\bplatform\x18\x02 \x01(\tR\bplatform\"L\n" +
+	"\bplatform\x18\x02 \x01(\tR\bplatform\"!\n" +
+	"\vTypeRequest\x12\x12\n" +
+	"\x04text\x18\x01 \x01(\tR\x04text\">\n" +
+	"\fChordRequest\x12\x18\n" +
+	"\akeycode\x18\x01 \x01(\rR\akeycode\x12\x14\n" +
+	"\x05flags\x18\x02 \x01(\x04R\x05flags\"X\n" +
+	"\fClickRequest\x12\f\n" +
+	"\x01x\x18\x01 \x01(\x01R\x01x\x12\f\n" +
+	"\x01y\x18\x02 \x01(\x01R\x01y\x12\x16\n" +
+	"\x06button\x18\x03 \x01(\x05R\x06button\x12\x14\n" +
+	"\x05count\x18\x04 \x01(\x05R\x05count\"/\n" +
+	"\rScrollRequest\x12\x0e\n" +
+	"\x02dx\x18\x01 \x01(\x05R\x02dx\x12\x0e\n" +
+	"\x02dy\x18\x02 \x01(\x05R\x02dy\")\n" +
+	"\vCursorPoint\x12\f\n" +
+	"\x01x\x18\x01 \x01(\x01R\x01x\x12\f\n" +
+	"\x01y\x18\x02 \x01(\x01R\x01y\".\n" +
+	"\x14AccessibilityRequest\x12\x16\n" +
+	"\x06prompt\x18\x01 \x01(\bR\x06prompt\"/\n" +
+	"\x13AccessibilityStatus\x12\x18\n" +
+	"\agranted\x18\x01 \x01(\bR\agranted\"L\n" +
 	"\fAwaitRequest\x12\x14\n" +
 	"\x05chord\x18\x01 \x01(\tR\x05chord\x12&\n" +
 	"\x0fmax_duration_ms\x18\x02 \x01(\x03R\rmaxDurationMs\"#\n" +
@@ -882,7 +1282,16 @@ const file_aether_sys_proto_rawDesc = "" +
 	"\x06Launch\x12\x1c.aether.sys.v1.LaunchRequest\x1a\x1b.aether.sys.v1.LaunchResult\x12E\n" +
 	"\aOpenURL\x12\x1d.aether.sys.v1.OpenURLRequest\x1a\x1b.aether.sys.v1.LaunchResult\x12>\n" +
 	"\tFrontmost\x12\x14.aether.sys.v1.Empty\x1a\x1b.aether.sys.v1.FrontmostApp\x12F\n" +
-	"\rWaitFrontmost\x12\x1a.aether.sys.v1.WaitRequest\x1a\x19.aether.sys.v1.WaitResult2D\n" +
+	"\rWaitFrontmost\x12\x1a.aether.sys.v1.WaitRequest\x1a\x19.aether.sys.v1.WaitResult2\xdf\x03\n" +
+	"\x05Input\x12<\n" +
+	"\bTypeText\x12\x1a.aether.sys.v1.TypeRequest\x1a\x14.aether.sys.v1.Empty\x12=\n" +
+	"\bKeyChord\x12\x1b.aether.sys.v1.ChordRequest\x1a\x14.aether.sys.v1.Empty\x12:\n" +
+	"\x05Click\x12\x1b.aether.sys.v1.ClickRequest\x1a\x14.aether.sys.v1.Empty\x12<\n" +
+	"\x06Scroll\x12\x1c.aether.sys.v1.ScrollRequest\x1a\x14.aether.sys.v1.Empty\x12>\n" +
+	"\n" +
+	"MoveCursor\x12\x1a.aether.sys.v1.CursorPoint\x1a\x14.aether.sys.v1.Empty\x12B\n" +
+	"\x0eCursorPosition\x12\x14.aether.sys.v1.Empty\x1a\x1a.aether.sys.v1.CursorPoint\x12[\n" +
+	"\x10HasAccessibility\x12#.aether.sys.v1.AccessibilityRequest\x1a\".aether.sys.v1.AccessibilityStatus2D\n" +
 	"\x06Health\x12:\n" +
 	"\x05Check\x12\x14.aether.sys.v1.Empty\x1a\x1b.aether.sys.v1.HealthStatus2\xe1\x01\n" +
 	"\x05Voice\x12K\n" +
@@ -902,23 +1311,30 @@ func file_aether_sys_proto_rawDescGZIP() []byte {
 	return file_aether_sys_proto_rawDescData
 }
 
-var file_aether_sys_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
+var file_aether_sys_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_aether_sys_proto_goTypes = []any{
-	(*Empty)(nil),          // 0: aether.sys.v1.Empty
-	(*InstalledApp)(nil),   // 1: aether.sys.v1.InstalledApp
-	(*InstalledApps)(nil),  // 2: aether.sys.v1.InstalledApps
-	(*LaunchRequest)(nil),  // 3: aether.sys.v1.LaunchRequest
-	(*LaunchResult)(nil),   // 4: aether.sys.v1.LaunchResult
-	(*OpenURLRequest)(nil), // 5: aether.sys.v1.OpenURLRequest
-	(*FrontmostApp)(nil),   // 6: aether.sys.v1.FrontmostApp
-	(*WaitRequest)(nil),    // 7: aether.sys.v1.WaitRequest
-	(*WaitResult)(nil),     // 8: aether.sys.v1.WaitResult
-	(*HealthStatus)(nil),   // 9: aether.sys.v1.HealthStatus
-	(*AwaitRequest)(nil),   // 10: aether.sys.v1.AwaitRequest
-	(*UtteranceText)(nil),  // 11: aether.sys.v1.UtteranceText
-	(*SpeakRequest)(nil),   // 12: aether.sys.v1.SpeakRequest
-	(*SpeechAudio)(nil),    // 13: aether.sys.v1.SpeechAudio
-	(*ModelProgress)(nil),  // 14: aether.sys.v1.ModelProgress
+	(*Empty)(nil),                // 0: aether.sys.v1.Empty
+	(*InstalledApp)(nil),         // 1: aether.sys.v1.InstalledApp
+	(*InstalledApps)(nil),        // 2: aether.sys.v1.InstalledApps
+	(*LaunchRequest)(nil),        // 3: aether.sys.v1.LaunchRequest
+	(*LaunchResult)(nil),         // 4: aether.sys.v1.LaunchResult
+	(*OpenURLRequest)(nil),       // 5: aether.sys.v1.OpenURLRequest
+	(*FrontmostApp)(nil),         // 6: aether.sys.v1.FrontmostApp
+	(*WaitRequest)(nil),          // 7: aether.sys.v1.WaitRequest
+	(*WaitResult)(nil),           // 8: aether.sys.v1.WaitResult
+	(*HealthStatus)(nil),         // 9: aether.sys.v1.HealthStatus
+	(*TypeRequest)(nil),          // 10: aether.sys.v1.TypeRequest
+	(*ChordRequest)(nil),         // 11: aether.sys.v1.ChordRequest
+	(*ClickRequest)(nil),         // 12: aether.sys.v1.ClickRequest
+	(*ScrollRequest)(nil),        // 13: aether.sys.v1.ScrollRequest
+	(*CursorPoint)(nil),          // 14: aether.sys.v1.CursorPoint
+	(*AccessibilityRequest)(nil), // 15: aether.sys.v1.AccessibilityRequest
+	(*AccessibilityStatus)(nil),  // 16: aether.sys.v1.AccessibilityStatus
+	(*AwaitRequest)(nil),         // 17: aether.sys.v1.AwaitRequest
+	(*UtteranceText)(nil),        // 18: aether.sys.v1.UtteranceText
+	(*SpeakRequest)(nil),         // 19: aether.sys.v1.SpeakRequest
+	(*SpeechAudio)(nil),          // 20: aether.sys.v1.SpeechAudio
+	(*ModelProgress)(nil),        // 21: aether.sys.v1.ModelProgress
 }
 var file_aether_sys_proto_depIdxs = []int32{
 	1,  // 0: aether.sys.v1.InstalledApps.apps:type_name -> aether.sys.v1.InstalledApp
@@ -928,21 +1344,35 @@ var file_aether_sys_proto_depIdxs = []int32{
 	5,  // 4: aether.sys.v1.Apps.OpenURL:input_type -> aether.sys.v1.OpenURLRequest
 	0,  // 5: aether.sys.v1.Apps.Frontmost:input_type -> aether.sys.v1.Empty
 	7,  // 6: aether.sys.v1.Apps.WaitFrontmost:input_type -> aether.sys.v1.WaitRequest
-	0,  // 7: aether.sys.v1.Health.Check:input_type -> aether.sys.v1.Empty
-	10, // 8: aether.sys.v1.Voice.AwaitUtterance:input_type -> aether.sys.v1.AwaitRequest
-	12, // 9: aether.sys.v1.Voice.Speak:input_type -> aether.sys.v1.SpeakRequest
-	0,  // 10: aether.sys.v1.Voice.EnsureVoiceModels:input_type -> aether.sys.v1.Empty
-	2,  // 11: aether.sys.v1.Apps.ListInstalled:output_type -> aether.sys.v1.InstalledApps
-	4,  // 12: aether.sys.v1.Apps.Launch:output_type -> aether.sys.v1.LaunchResult
-	4,  // 13: aether.sys.v1.Apps.OpenURL:output_type -> aether.sys.v1.LaunchResult
-	6,  // 14: aether.sys.v1.Apps.Frontmost:output_type -> aether.sys.v1.FrontmostApp
-	8,  // 15: aether.sys.v1.Apps.WaitFrontmost:output_type -> aether.sys.v1.WaitResult
-	9,  // 16: aether.sys.v1.Health.Check:output_type -> aether.sys.v1.HealthStatus
-	11, // 17: aether.sys.v1.Voice.AwaitUtterance:output_type -> aether.sys.v1.UtteranceText
-	13, // 18: aether.sys.v1.Voice.Speak:output_type -> aether.sys.v1.SpeechAudio
-	14, // 19: aether.sys.v1.Voice.EnsureVoiceModels:output_type -> aether.sys.v1.ModelProgress
-	11, // [11:20] is the sub-list for method output_type
-	2,  // [2:11] is the sub-list for method input_type
+	10, // 7: aether.sys.v1.Input.TypeText:input_type -> aether.sys.v1.TypeRequest
+	11, // 8: aether.sys.v1.Input.KeyChord:input_type -> aether.sys.v1.ChordRequest
+	12, // 9: aether.sys.v1.Input.Click:input_type -> aether.sys.v1.ClickRequest
+	13, // 10: aether.sys.v1.Input.Scroll:input_type -> aether.sys.v1.ScrollRequest
+	14, // 11: aether.sys.v1.Input.MoveCursor:input_type -> aether.sys.v1.CursorPoint
+	0,  // 12: aether.sys.v1.Input.CursorPosition:input_type -> aether.sys.v1.Empty
+	15, // 13: aether.sys.v1.Input.HasAccessibility:input_type -> aether.sys.v1.AccessibilityRequest
+	0,  // 14: aether.sys.v1.Health.Check:input_type -> aether.sys.v1.Empty
+	17, // 15: aether.sys.v1.Voice.AwaitUtterance:input_type -> aether.sys.v1.AwaitRequest
+	19, // 16: aether.sys.v1.Voice.Speak:input_type -> aether.sys.v1.SpeakRequest
+	0,  // 17: aether.sys.v1.Voice.EnsureVoiceModels:input_type -> aether.sys.v1.Empty
+	2,  // 18: aether.sys.v1.Apps.ListInstalled:output_type -> aether.sys.v1.InstalledApps
+	4,  // 19: aether.sys.v1.Apps.Launch:output_type -> aether.sys.v1.LaunchResult
+	4,  // 20: aether.sys.v1.Apps.OpenURL:output_type -> aether.sys.v1.LaunchResult
+	6,  // 21: aether.sys.v1.Apps.Frontmost:output_type -> aether.sys.v1.FrontmostApp
+	8,  // 22: aether.sys.v1.Apps.WaitFrontmost:output_type -> aether.sys.v1.WaitResult
+	0,  // 23: aether.sys.v1.Input.TypeText:output_type -> aether.sys.v1.Empty
+	0,  // 24: aether.sys.v1.Input.KeyChord:output_type -> aether.sys.v1.Empty
+	0,  // 25: aether.sys.v1.Input.Click:output_type -> aether.sys.v1.Empty
+	0,  // 26: aether.sys.v1.Input.Scroll:output_type -> aether.sys.v1.Empty
+	0,  // 27: aether.sys.v1.Input.MoveCursor:output_type -> aether.sys.v1.Empty
+	14, // 28: aether.sys.v1.Input.CursorPosition:output_type -> aether.sys.v1.CursorPoint
+	16, // 29: aether.sys.v1.Input.HasAccessibility:output_type -> aether.sys.v1.AccessibilityStatus
+	9,  // 30: aether.sys.v1.Health.Check:output_type -> aether.sys.v1.HealthStatus
+	18, // 31: aether.sys.v1.Voice.AwaitUtterance:output_type -> aether.sys.v1.UtteranceText
+	20, // 32: aether.sys.v1.Voice.Speak:output_type -> aether.sys.v1.SpeechAudio
+	21, // 33: aether.sys.v1.Voice.EnsureVoiceModels:output_type -> aether.sys.v1.ModelProgress
+	18, // [18:34] is the sub-list for method output_type
+	2,  // [2:18] is the sub-list for method input_type
 	2,  // [2:2] is the sub-list for extension type_name
 	2,  // [2:2] is the sub-list for extension extendee
 	0,  // [0:2] is the sub-list for field type_name
@@ -959,9 +1389,9 @@ func file_aether_sys_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_aether_sys_proto_rawDesc), len(file_aether_sys_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   15,
+			NumMessages:   22,
 			NumExtensions: 0,
-			NumServices:   3,
+			NumServices:   4,
 		},
 		GoTypes:           file_aether_sys_proto_goTypes,
 		DependencyIndexes: file_aether_sys_proto_depIdxs,

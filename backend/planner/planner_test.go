@@ -193,6 +193,38 @@ func TestASearchInsideAnAppIsNotAWebSearch(t *testing.T) {
 	}
 }
 
+func TestASearchNamingALocalFolderIsNotAWebSearch(t *testing.T) {
+	// "search for pdfs in my downloads" has nothing open either, so the old
+	// rule — nothing in front, so it must be the web — guessed a Google
+	// query for "pdfs in my downloads" that found nothing real. Deferring
+	// lets the model-based planner route it to search_files instead, which
+	// actually queries the filesystem.
+	for _, task := range []string{
+		"search for pdfs in my downloads",
+		"search for images on my desktop",
+		"search for the report in my documents",
+		"search for notes on this computer",
+	} {
+		result := testPlanner().Parse(task)
+		if len(result.Steps) != 0 || result.InteractiveGoal != task {
+			t.Errorf("%q: got %+v / %q, want it deferred whole to the model",
+				task, result.Steps, result.InteractiveGoal)
+		}
+	}
+}
+
+// TestASearchNamingTheWordDesktopIsStillAWebSearch guards the other
+// direction: "desktop" and "downloads" are also ordinary English words, and
+// localSearchCue is deliberately phrase-shaped ("on my desktop") rather than
+// word-shaped so it does not defer a real web search just because it
+// mentions one.
+func TestASearchNamingTheWordDesktopIsStillAWebSearch(t *testing.T) {
+	result := testPlanner().Parse("search for desktop wallpapers")
+	if len(result.Steps) != 1 || result.Steps[0].Action != ActionOpenURL {
+		t.Errorf("got %+v, want an ordinary web search, not a deferral", result.Steps)
+	}
+}
+
 func TestGoogleAlwaysMeansTheWebEvenInsideAnApp(t *testing.T) {
 	nativeOnly(t)
 	// "search" is ambiguous once an app is in front; "google" never is.

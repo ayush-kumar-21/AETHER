@@ -6,8 +6,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/azuredrive/aether/backend/classifier"
 	"github.com/azuredrive/aether/backend/config"
 	"github.com/azuredrive/aether/backend/dispatch"
+	"github.com/azuredrive/aether/backend/llm"
 	"github.com/azuredrive/aether/backend/protocol"
 	"github.com/azuredrive/aether/backend/sys"
 )
@@ -54,10 +56,11 @@ func (w *Worker) runAutomation(task string) {
 
 	// Phase 1: the deterministic steps. Free, exact, and always first.
 	if len(plan.Steps) > 0 {
-		if w.executeSteps(plan.Actions(), "") {
+		ok, extra := w.executeSteps(plan.Actions(), "")
+		if ok {
 			if goal == "" {
-				w.emit(protocol.Response(fmt.Sprintf(
-					"Done: Completed %d automation steps.", len(plan.Steps))))
+				w.emit(protocol.Response(w.withNotice(task,
+					completionMessage(len(plan.Steps), "", extra), extra)))
 				return
 			}
 		} else {
@@ -75,17 +78,78 @@ func (w *Worker) runAutomation(task string) {
 		goal = task
 	}
 
-	// Phase 2: the model breaks down whatever the regex could not.
-	if goal != "" {
-		goal = w.planRemainder(goal)
+	// Phase 2: break what is left into pieces that are each one action, then
+	// plan and run each piece.
+	//
+	// A goal the trained model already calls atomic comes back as itself, so
+	// the common case is the single planRemainder call this used to be.
+	for _, leaf := range w.decompose(goal, 0) {
+		if w.killed() {
+			return
+		}
+
+		rest := w.planRemainder(leaf)
+
+		// Phase 3: the interaction loop, for anything still unresolved.
+		if rest != "" {
+			log.Printf("[aether] entering interaction loop for goal: %s", rest)
+			w.emit(protocol.Status("Interacting: " + rest))
+			w.runInteractionLoop(rest)
+		}
+	}
+}
+
+// isAtomic is the trained atomicity test, held as a variable for the same
+// reason frameMoved is: a test that wants to drive the recursion's *shape*
+// should not also be asserting what the model currently thinks of a
+// particular sentence. The two failures are unrelated and reading one as the
+// other wastes the next person's afternoon.
+var isAtomic = classifier.IsAtomic
+
+// decompose breaks a goal into leaves that are each one action.
+//
+// The planner decomposes in one flat pass — splitSubtasks, then parseSingle —
+// and hands whatever it could not parse to the vision loop whole. A goal that
+// is still three actions wide therefore arrives at the screen as one, and the
+// loop starts clicking at an outcome rather than performing a step. This is
+// the second pass, and the recursion the planner never had.
+//
+// Every exit returns the goal unchanged as a single leaf, so a task that
+// cannot or need not be split behaves exactly as it did before this existed —
+// no extra model call, no change in what runs. Only a goal the trained model
+// calls composite pays for a split.
+//
+// Termination has three independent guards, because this is a loop that spends
+// a model call per turn on a machine the user is sitting in front of:
+//
+//   - depth, capped at config.MaxDecomposeDepth;
+//   - atomicity, from the trained model — a leaf that is one action is done;
+//   - progress, checked here — a split that returns the parent, or returns
+//     fewer than two pieces, has learned nothing and asking again would ask
+//     the identical question.
+func (w *Worker) decompose(goal string, depth int) []string {
+	goal = strings.TrimSpace(goal)
+	if goal == "" {
+		return nil
+	}
+	if depth >= config.MaxDecomposeDepth || isAtomic(goal) {
+		return []string{goal}
 	}
 
-	// Phase 3: the interaction loop, for anything still unresolved.
-	if goal != "" {
-		log.Printf("[aether] entering interaction loop for goal: %s", goal)
-		w.emit(protocol.Status("Interacting: " + goal))
-		w.runInteractionLoop(goal)
+	parts := w.reason.Decompose(goal)
+	if len(parts) < 2 {
+		return []string{goal}
 	}
+	log.Printf("[aether] broke %q into %d sub-goals (depth %d)", goal, len(parts), depth)
+
+	var leaves []string
+	for _, part := range parts {
+		if w.killed() {
+			return leaves
+		}
+		leaves = append(leaves, w.decompose(part, depth+1)...)
+	}
+	return leaves
 }
 
 // planRemainder asks the model to turn what the regex planner could not parse
@@ -95,8 +159,8 @@ func (w *Worker) runAutomation(task string) {
 // reachable only when the regex planner matched *nothing at all*. A task that
 // partly parsed — the common case, and every compound sentence — skipped it
 // entirely and dropped its remainder on the vision loop, which is the slowest
-// and least reliable path in the system and the only one bounded by the vision
-// model's tokens-per-minute ceiling.
+// and least reliable path in the system — a full multimodal inference per
+// step, against a screenshot, up to MaxVisionSteps times.
 //
 // Running it on the leftover rather than the whole task is what makes it worth
 // having: the model is asked only about the part nothing else could do, with
@@ -128,7 +192,7 @@ func (w *Worker) planRemainder(goal string) string {
 	}
 	log.Printf("[aether] the model broke it into %d steps", len(actions))
 
-	ok, stop := w.runPlan(actions, goal, !claimsDone(actions))
+	ok, stop, extra := w.runPlan(actions, goal, !claimsDone(actions))
 	if stop {
 		// Declined, or blocked and said so. Handing the same goal on would have
 		// the vision loop carry out the thing that was just refused.
@@ -141,13 +205,9 @@ func (w *Worker) planRemainder(goal string) string {
 		return goal
 	}
 
-	// The prompt tells the model to stop at the first step whose result it
-	// cannot predict, so a plan running out is *not* the same as one finishing.
-	// Only an explicit "done" claims the goal is met — without that distinction
-	// every short plan would look like a completed task.
-	if claimsDone(actions) {
-		w.emit(protocol.Response(fmt.Sprintf(
-			"Done: Completed %d planned automation steps.", len(actions))))
+	if planAnswered(actions, extra) {
+		w.emit(protocol.Response(w.withNotice(goal,
+			completionMessage(len(actions), " planned", extra), extra)))
 		return ""
 	}
 	log.Print("[aether] the plan ran out before the goal — handing the rest to the screen")
@@ -254,13 +314,14 @@ func renderPlan(actions []dispatch.Action) string {
 //   - stop — the user declined, or the model said it is blocked. Handing the
 //     same goal on to the vision loop would have the slowest path in the system
 //     carry out the very thing that was just refused.
-func (w *Worker) runPlan(actions []dispatch.Action, goal string, goalRemains bool) (ok, stop bool) {
+func (w *Worker) runPlan(actions []dispatch.Action, goal string, goalRemains bool) (ok, stop bool, extra []string) {
 	verdict := rateComplexity(actions, goalRemains)
 	log.Printf("[aether] plan for %q rated %s: %d steps, goal remains=%v",
 		goal, verdict, len(actions), goalRemains)
 
 	if verdict != Complex {
-		return w.executeSteps(actions, " (planned)"), false
+		ok, extra := w.executeSteps(actions, " (planned)")
+		return ok, false, extra
 	}
 
 	reason, blockedAt, blocked := claimsBlocked(actions)
@@ -276,7 +337,7 @@ func (w *Worker) runPlan(actions []dispatch.Action, goal string, goalRemains boo
 		// offer, and a confirmation prompt with an empty plan under it is worse
 		// than a plain sentence.
 		w.emit(protocol.Response(reason))
-		return false, true
+		return false, true, nil
 
 	case blocked:
 		summary = fmt.Sprintf("%s\n\nI can still do this much:\n%s\n↵ do that part · esc cancel",
@@ -298,17 +359,21 @@ func (w *Worker) runPlan(actions []dispatch.Action, goal string, goalRemains boo
 
 	if !approved {
 		w.emit(protocol.Response("Cancelled — I didn't run that plan."))
-		return false, true
+		return false, true, nil
 	}
 
-	ok = w.executeSteps(runnable, " (approved)")
+	ok, extra = w.executeSteps(runnable, " (approved)")
 	if ok && blocked {
 		// The part that was possible is done, and the reason the rest is not is
 		// the model's own sentence, repeated rather than re-described.
-		w.emit(protocol.Response("Done with my part. " + reason))
-		return true, true
+		msg := "Done with my part. " + reason
+		if len(extra) > 0 {
+			msg = strings.Join(extra, "\n\n") + "\n\n" + msg
+		}
+		w.emit(protocol.Response(msg))
+		return true, true, extra
 	}
-	return ok, false
+	return ok, false, extra
 }
 
 // claimsDone reports whether a plan ended by declaring the goal reached.
@@ -319,6 +384,22 @@ func claimsDone(actions []dispatch.Action) bool {
 		}
 	}
 	return false
+}
+
+// planAnswered reports whether a successfully executed plan resolved the
+// goal, even without an explicit "done" step.
+//
+// claimsDone is the model's own signal; extra is a second, independent one —
+// search_files or shell already produced the actual answer, and there is
+// nothing left on screen for the vision loop to act on. Handing the goal on
+// regardless is how "search for images on my desktop" (a correct, honest "no
+// images here") turned into a minute of clicking random elements of whatever
+// happened to be frontmost, hunting for a screen match to a goal that had
+// already been answered. The model dropping the closing "done" step is a
+// prompt-following gap worth narrowing on its own, but the fallback this
+// guards must be right regardless of whether that gap ever fully closes.
+func planAnswered(actions []dispatch.Action, extra []string) bool {
+	return claimsDone(actions) || len(extra) > 0
 }
 
 // hideBar gets Aether off the screen and lets the desktop settle behind it.
@@ -382,12 +463,20 @@ func (w *Worker) describeDesktop(elements []sys.UIElement, frontApp string) stri
 // to one silently skipped the other.
 //
 // The caller hides the bar; this only runs the steps.
-func (w *Worker) executeSteps(actions []dispatch.Action, label string) bool {
+//
+// extra collects the result of every step whose value to the user is *in*
+// that result rather than in a changed screen — search_files and shell are
+// the two so far. Without this a plan of exactly "search_files, done" ran a
+// real query and then reported only "Done: Completed 2 automation steps.",
+// discarding the one thing the task actually asked for; shell had the same
+// gap for anything read-oriented ("check disk space") rather than
+// change-oriented ("empty the trash").
+func (w *Worker) executeSteps(actions []dispatch.Action, label string) (ok bool, extra []string) {
 	total := len(actions)
 	for i, action := range actions {
 		if w.killed() {
 			w.emit(protocol.Errorf("Task aborted via kill switch."))
-			return false
+			return false, extra
 		}
 
 		kind := action.Kind()
@@ -404,16 +493,20 @@ func (w *Worker) executeSteps(actions []dispatch.Action, label string) bool {
 			// straight through Do could only ever fail — this is the same path
 			// perform takes on the vision loop, and the only place "confirmed"
 			// is ever set.
-			record, ok := w.runShell(action, reasoning)
-			if !ok {
+			record, confirmed := w.runShell(action, reasoning)
+			if !confirmed {
 				// Declined, or cancelled at the prompt. Either way the rest of
 				// the plan was written for a machine this one did not change.
-				return false
+				return false, extra
 			}
 			result = record
+			extra = append(extra, result)
 		} else {
 			result = w.dispatch.Do(action)
 			log.Printf("[aether]   → %s", result)
+			if kind == "search_files" {
+				extra = append(extra, result)
+			}
 		}
 
 		// A blind plan has no way to notice it went wrong, so this is the only
@@ -421,7 +514,7 @@ func (w *Worker) executeSteps(actions []dispatch.Action, label string) bool {
 		// window the failure left in front.
 		if dispatch.Failed(result) {
 			log.Printf("[aether] step %d/%d%s did not land: %s", i+1, total, label, result)
-			return false
+			return false, extra
 		}
 
 		if total > 1 {
@@ -431,5 +524,110 @@ func (w *Worker) executeSteps(actions []dispatch.Action, label string) bool {
 			time.Sleep(config.LoopDelay)
 		}
 	}
-	return true
+	return true, extra
+}
+
+// withNotice appends something Aether noticed but was not asked for, when
+// there is anything worth appending — which there usually is not.
+//
+// Appended to the reply the task was going to send anyway, rather than
+// emitted as a second message. That is the whole reason this is safe to turn
+// on: it cannot interrupt. Aether stays silent until spoken to, and the only
+// thing that changes is that the answer occasionally carries one more
+// sentence. A separate unprompted event would need a notification surface, a
+// threshold, and a way to mute it — a different feature, and a bigger one.
+//
+// Guarded three ways, because the model's judgement alone is not enough:
+// the reasoning model is asked (not the 3B one, which cannot hold a bar this
+// fine), the answer must survive an exact-match check for the refusal token,
+// and anything longer than a sentence is dropped as the essay it was asked
+// not to write.
+func (w *Worker) withNotice(task, outcome string, observed []string) string {
+	// No material, no remark, and no model call to decide that. A task that
+	// opened an app and typed into it produced nothing Aether *observed* —
+	// it only did what it was told — so there is nothing to notice and
+	// nowhere for a genuine remark to come from. Asking anyway would spend a
+	// reasoning call after every task in the product to be told "NOTHING",
+	// which is most of a second-and-a-half of silence bought at full price.
+	//
+	// observed is executeSteps' extra: the output of the steps whose value is
+	// in what they returned rather than in what they changed — a search's
+	// results, a shell command's output. That is exactly the material a
+	// remark could be about.
+	if len(observed) == 0 {
+		return outcome
+	}
+	notice := w.notice(task, outcome)
+	if notice == "" {
+		return outcome
+	}
+	log.Printf("[aether] volunteered: %s", notice)
+	return outcome + "\n\n" + notice
+}
+
+// notice returns the volunteered sentence, or "" for silence.
+func (w *Worker) notice(task, outcome string) string {
+	if !w.reason.Available() {
+		return ""
+	}
+
+	// Deliberately without the memory recall block that every other model
+	// call here carries.
+	//
+	// It was included so a remark could catch a conflict with something the
+	// user had said earlier, and it silenced the feature outright. Measured
+	// against an identical search result: 4 runs out of 4 volunteered the
+	// duplicate files with no recall attached, 3 out of 3 answered NOTHING
+	// with it — before *and* after moving it ahead of the outcome, so it is
+	// the presence of those facts rather than their position. Given a block
+	// headed "what you know about this user", the model reads the question as
+	// "does any of this bear on what you know about them", and a folder of
+	// images bears on nothing it was told about their sister.
+	//
+	// The conflict-with-memory case was the weakest of the three this feature
+	// is for, and it is the only one that needed recall. Trading it for the
+	// other two working is the right way round.
+	action := w.reason.Infer([]llm.Message{
+		llm.TextMessage("system", config.PromptNotice),
+		llm.TextMessage("user", "The user asked: "+task+"\n\nWhat happened:\n"+outcome),
+	}, true, config.NoticeMaxTokens)
+
+	// Deliberately not replyText: that falls back to the model's "reasoning"
+	// when "text" is empty, which is right for a conversational answer — a
+	// model that returned only its reasoning still said something useful — and
+	// wrong here. An empty text *is* this call's answer, and the reasoning
+	// field holds the justification for staying quiet ("nothing worth adding"),
+	// which would then be volunteered as though it were the observation.
+	text, _ := action["text"].(string)
+	notice := strings.TrimSpace(text)
+	if notice == "" || llm.IsFailureReply(notice) {
+		return ""
+	}
+	// The refusal token, however it arrives — on its own, punctuated, or
+	// wrapped in the sentence the model could not resist adding around it.
+	if strings.Contains(strings.ToUpper(notice), config.NothingToAdd) {
+		return ""
+	}
+	// One sentence was the instruction. A reply that ran past it is one that
+	// stopped following the brief, and the brief is the only thing keeping
+	// this from commenting on everything.
+	if len([]rune(notice)) > config.NoticeMaxChars {
+		log.Printf("[aether] dropped an over-long notice (%d chars): %s",
+			len([]rune(notice)), notice)
+		return ""
+	}
+	return notice
+}
+
+// completionMessage is what a plan reports back once every step landed.
+//
+// extra is shown *instead of* the generic step count when present: a user
+// who asked to find their PDFs wants the list of PDFs, not confirmation that
+// "2 automation steps" occurred. The generic message is the right one only
+// when nothing a step produced was worth surfacing on its own.
+func completionMessage(steps int, label string, extra []string) string {
+	if len(extra) > 0 {
+		return strings.Join(extra, "\n\n")
+	}
+	return fmt.Sprintf("Done: Completed %d%s automation steps.", steps, label)
 }

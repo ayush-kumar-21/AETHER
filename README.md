@@ -3,13 +3,17 @@
 [![CI](https://github.com/ayush-kumar-21/aether-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush-kumar-21/aether-agent/actions/workflows/ci.yml)
 [![Go 1.26+](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg)](https://go.dev/dl/)
 
-A cross-platform AI desktop automation agent driven by remote models.
+A cross-platform AI desktop automation agent driven by local models.
 
 Aether is a Spotlight-style floating command bar that reads your screen, talks to
-you, and drives your desktop. Inference is remote: three models on Groq — one
-that reads the screen, one that reasons, one that answers fast — split the
-work behind a single key, so nothing is downloaded and nothing is compiled to
-run them.
+you, and drives your desktop. Inference is local: three models on your own
+Ollama server — one that reads the screen, one that reasons, one that answers
+fast — split the work, so no prompt and no screenshot ever leaves the machine.
+
+The one thing that does go out is a web search, and only when a question asks
+to be grounded — the query goes to DuckDuckGo and the result pages are fetched
+to cite them. See [Privacy](#privacy) for exactly what that sends and how to
+turn it off.
 
 ```
 ┌──────────────────────────────────────────────────┐
@@ -205,14 +209,19 @@ Declining either prompt ends the task and nothing runs.
 
 ## Requirements
 
+- **macOS 12.3+** — the deployment target, and not an arbitrary one: the
+  capture stream is built on ScreenCaptureKit, which ships in 12.3. The
+  cross-platform half (command bar, conversation, memory) has no such floor;
+  see [Platform support](#platform-support).
 - **Go 1.26+** — the backend
 - **[Flutter](https://docs.flutter.dev/get-started/install/macos)** 3.35+ with
   macOS desktop enabled — the frontend
-- **An API credential** — `GROQ_API_KEY`. See
-  [Models and credentials](#models-and-credentials).
-- No GPU and no model download. The backend has one dependency (a pure-Go
-  SQLite driver) and builds in seconds; the frontend needs Xcode for the macOS
-  toolchain.
+- **[Ollama](https://ollama.com)**, running locally, with the three models
+  pulled. See [Models and credentials](#models-and-credentials).
+- No credential and no cloud account — the backend has one dependency (a
+  pure-Go SQLite driver) and builds in seconds; the frontend needs Xcode for
+  the macOS toolchain. A GPU is not required but makes the vision loop usable;
+  see the latency note below.
 
 ---
 
@@ -245,7 +254,8 @@ cd backend && go build ./... && cd ..
 # Sidecar: the second binary that does the actual OS work
 cd rust && cargo build && cd ..
 
-# Configure your model credentials — read the comments, they matter
+# Optional: point at a non-default Ollama host or swap a model slot —
+# read the comments, they matter
 cp .env.example .env
 
 # Frontend
@@ -271,11 +281,12 @@ cd backend
 echo '{"cmd":"submit","task":"empty the trash"}' | go run ./cmd/aether
 ```
 
-There is no first-run download. Aether reads your credentials from `.env` and
-reports at startup exactly which capabilities are live:
+There is no first-run download of its own — Aether talks to whatever Ollama
+already has pulled — and it reports at startup exactly which capabilities are
+live:
 
 ```
-Groq (qwen/qwen3.6-27b, text+vision): ENABLED ✓
+Ollama (qwen2.5vl, text+vision): ENABLED ✓
 ```
 
 | Platform | Data directory |
@@ -324,27 +335,30 @@ does not approve another.
 ## Models and credentials
 
 Aether used to bundle a quantized Qwen2-VL and run it through llama.cpp, then
-ran three models through Hugging Face's router. Both arrangements are gone.
-There are three models now and still **one credential**: Groq's endpoint
-speaks the OpenAI dialect, so mixing model families costs nothing but a
-string.
+ran three models through a cloud router (first Hugging Face's, then Groq's).
+All three arrangements are gone. There are still three models, and now **no
+credential at all**: they run on your own [Ollama](https://ollama.com)
+server, which speaks the OpenAI dialect, so mixing model families costs
+nothing but a string.
 
 | Slot | Model | Job |
 |---|---|---|
-| vision | `qwen/qwen3.6-27b` | **reading the screen** — one step at a time |
-| reasoning | `openai/gpt-oss-120b` | planning a task, weighing retrieved evidence, answering real questions |
-| chat | `llama-3.1-8b-instant` | greetings, thanks, goodbyes, "what can you do", and the automation-or-not verdict |
+| vision | `qwen2.5vl` | **reading the screen** — one step at a time |
+| reasoning | `qwen2.5` | planning a task, weighing retrieved evidence, answering real questions |
+| chat | `llama3.2` | greetings, thanks, goodbyes, "what can you do", and the automation-or-not verdict |
 
 ```bash
-# .env
-GROQ_API_KEY=...
+ollama pull qwen2.5vl
+ollama pull qwen2.5
+ollama pull llama3.2
+ollama serve   # often already running as a background service
 ```
 
-Get one at [console.groq.com/keys](https://console.groq.com/keys). Current
-model ids are listed at
-[console.groq.com/docs/models](https://console.groq.com/docs/models) — the
-vision default above is preview tier and the one most likely to have moved on
-by the time you read this; a 404 on that slot means check there first.
+No `.env` entry is required to use the defaults above — `AETHER_OLLAMA_HOST`
+and the three `AETHER_*_MODEL` variables only matter if you want a different
+host, port or model. A vision-capable checkpoint is required for the vision
+slot specifically; a text-only model there fails on the screenshot rather than
+on the prompt.
 
 **Why three.** The jobs are not the same job. Reading a cluttered desktop —
 overlapping windows, a sheet on top of the control you wanted, a greyed-out
@@ -367,20 +381,19 @@ is the only case where retrying is worth the wait.
 **No fine-tuning is involved, and none is planned.** The vision capability is
 trained into the released weights; Aether's job is to prompt it well and to
 hand it measured coordinates from the on-device OCR so a misread degrades to
-the wrong button rather than a click at a coordinate that exists nowhere. A
-LoRA over screen data would also be unreachable from here — Groq serves the
-stock weights.
+the wrong button rather than a click at a coordinate that exists nowhere.
 
-**Without the key**, Aether still runs deterministic automation — open an
-app, search the web, create a folder — but cannot converse or read the screen.
-It says so at startup rather than failing on your first message.
+**Without Ollama running, or with a slot naming a model you never pulled**,
+Aether still runs deterministic automation — open an app, search the web,
+create a folder — but cannot converse or read the screen. It says so at
+startup rather than failing on your first message.
 
 Each slot is an environment variable — `AETHER_VISION_MODEL`,
-`AETHER_REASONING_MODEL`, `AETHER_CHAT_MODEL` — so trying a model is a restart
-rather than a rebuild. The defaults are listed in
-[`backend/config`](backend/config/config.go). All three run on Groq's cloud
-and are never downloaded; the three model ids are printed at startup, so when
-one of them stops being served the log says which slot to change.
+`AETHER_REASONING_MODEL`, `AETHER_CHAT_MODEL` — so trying a model is an
+`ollama pull` and a restart rather than a rebuild. The defaults are listed in
+[`backend/config`](backend/config/config.go). All three run on your own
+machine; the three model ids are printed at startup, so when one of them
+isn't pulled the log says which slot to fix.
 
 A variable already exported in your shell takes precedence over `.env`.
 
@@ -508,8 +521,8 @@ knowing:
 
 | Constant | Default | Meaning |
 |----------|---------|---------|
-| `HFMaxOutputTokens` | `1024` | Generation ceiling per reply |
-| `HFVisionMaxOutputTokens` | `2048` | Ceiling for a vision step, which carries a reasoning sentence too |
+| `MaxOutputTokens` | `1024` | Generation ceiling per reply |
+| `VisionMaxOutputTokens` | `2048` | Ceiling for a vision step, which carries a reasoning sentence too |
 | `ConversationMaxTokens` | `1024` | Generation ceiling for a grounded answer |
 | `MaxVisionSteps` | `40` | Hard cap on the vision rescue loop |
 | `LoopDelay` | `600ms` | Pause between automation iterations |
@@ -517,8 +530,9 @@ knowing:
 | `ComplexPlanSteps` | `5` | Plan length above which Aether asks before running it — see [Complex plans ask first](#complex-plans-ask-first) |
 | `VisionImageMaxWidth` | `1280` | Widest image sent to the vision model; OCR still runs at full resolution |
 
-`GROQ_API_KEY` is the only credential Aether reads; the `AETHER_*_MODEL`
-variables above are the only other environment it consults.
+Aether reads no credential at all; `AETHER_OLLAMA_HOST` and the three
+`AETHER_*_MODEL` variables are the only environment it consults, and all four
+are optional.
 
 ---
 
@@ -594,32 +608,49 @@ xattr -dr com.apple.quarantine /Applications/Aether.app
 
 ## Privacy
 
-**Inference is remote. Be clear-eyed about what that means.**
+**Inference is local, to your own Ollama server. Be clear-eyed about what that
+still means.**
 
-- **Your prompts go to Groq**, along with whatever conversation context Aether
-  has stored about you.
-- **Screenshots of your entire primary display go to Groq** — roughly once
+- **Your prompts go to Ollama on localhost**, along with whatever conversation
+  context Aether has stored about you — nothing leaves the machine, but it is
+  not sandboxed from whatever else has access to that machine either.
+- **Screenshots of your entire primary display go to Ollama** — roughly once
   per step of a visual automation task, up to `MaxVisionSteps` (40) per task,
   downscaled to `VisionImageMaxWidth` before upload. That is whatever happens
   to be visible, including windows unrelated to what you asked for. Hide
-  anything you would not send.
+  anything you would not want a model to see.
 - **The screen is captured continuously while automation runs, not once per
-  step.** A persistent capture stream ([`backend/sys/recorder.m`](backend/sys/recorder.m))
+  step.** A persistent capture stream ([`backend/sys/recorder_darwin.m`](backend/sys/recorder_darwin.m))
   keeps a rolling ~800ms buffer in memory so the loop can tell a slow repaint
   from a dead control. Nothing in that buffer is encoded or leaves the
   process — it is read, never uploaded — and only the one frame each step
   actually captures is the "roughly once per step" above.
+- **Web search is the one thing that does leave the machine.** When a question
+  asks to be grounded — you said "search the web for …", or it contains a
+  checkable claim — the query goes to DuckDuckGo over HTTPS and the result
+  pages are fetched to cite them. Two things worth knowing: the query is not
+  always the literal words you typed (a follow-up like "what about mine?" is
+  first expanded against the conversation so the search makes sense on its
+  own), and nothing else about you is attached to it. Ordinary chat does not
+  search. Cut the network and Aether answers from the model alone, saying
+  plainly that it could not verify anything.
 - **No telemetry, no analytics, no account.** Aether itself collects nothing.
 - **Screenshots are never written to disk.** Capture is grab → PNG in RAM →
-  base64 → HTTPS; there is no filesystem call anywhere on that path, which is
+  base64 → loopback HTTP to Ollama; there is no filesystem call anywhere on
+  that path, which is
   the only reliable way not to leave one lying around. An older build did write
   them, so [`sys.PurgeStaleCaptures`](backend/sys/purge.go) runs at startup and
   deletes anything it left behind.
 - **Memory is a plain SQLite file** in your own data directory. Inspect or
   delete it at any time.
 
-To reduce what leaves the machine, leave `GROQ_API_KEY` unset: Aether then
+To avoid model inference entirely, don't run `ollama serve`: Aether then
 never captures the screen at all and runs deterministic automation only.
+
+One caveat on "local": `AETHER_OLLAMA_HOST` is taken at its word. Point it at
+another machine and every prompt and screenshot goes there instead — over
+plain HTTP unless you put TLS in front of it. Aether logs a warning at startup
+when that host is not loopback, but it will not stop you.
 
 ---
 
@@ -639,20 +670,19 @@ Aether prefers Anthropic Serif, which is not redistributable and therefore not
 bundled. It falls back automatically (typically to Charter) and logs the face
 it settled on. Drop the font files into `frontend/fonts/` to use the real one.
 
-**"No model is configured."**
-`GROQ_API_KEY` is not set. Copy `.env.example` to `.env` and fill it in.
+**"No model is configured." / connection refused.**
+Ollama isn't running. Start it with `ollama serve` (or check it's already
+running as a background service), then restart Aether.
 
-**Groq returns 401/403.**
-The key is invalid or was revoked. Regenerate it at
-[console.groq.com/keys](https://console.groq.com/keys).
+**Ollama returns 404 for the model.**
+That slot names a model you haven't pulled. The log line names which of the
+three slots it was — vision, reasoning or chat — so `ollama pull` it, or point
+that slot at one you already have via the matching `AETHER_*_MODEL` variable.
+Check what's actually available with `ollama list`.
 
-**Groq returns 429.**
-The free tier's rate limit (requests or tokens per minute/day) was hit. It
-recovers on its own; no action needed unless it happens constantly, in which
-case a paid plan raises the ceiling.
-
-**Groq returns 404 for the model.**
-That model id is no longer served. The log line names which of the three
-slots it was — vision, reasoning or chat — so point that slot elsewhere with
-the matching `AETHER_*_MODEL` variable. Current model ids are listed at
-[console.groq.com/docs/models](https://console.groq.com/docs/models).
+**Ollama returns 503, or a request hangs for a long time.**
+The model is still loading into memory, or `ollama serve` isn't up yet.
+Aether retries automatically within a short budget (see `RetryBudget` in
+[`backend/config`](backend/config/config.go)); if it keeps happening, run
+`ollama list` to confirm the model is pulled and give a cold model a moment to
+warm up before retrying by hand.

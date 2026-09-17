@@ -44,7 +44,7 @@ func TestLoadedPanicsOnShortBias(t *testing.T) {
 		Indices: []uint32{},
 		Weights: [][]float64{},
 	}
-	validate(m)
+	validate(m, len(names))
 }
 
 func TestClassifyIsDeterministic(t *testing.T) {

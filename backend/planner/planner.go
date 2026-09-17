@@ -474,6 +474,24 @@ var (
 	// task.
 	reWebSearch = regexp.MustCompile(`(?i)^(?:google\s+|look\s+up\s+)(.+)$`)
 	reSearch    = regexp.MustCompile(`(?i)^search\s+(?:for\s+)?(.+)$`)
+
+	// localSearchCue names a location on this machine rather than the web. It
+	// exists because reSearch's default — nothing in front, so it must be the
+	// web — is a confident guess in exactly the case it is wrong: "search for
+	// pdfs in my downloads" has no app open either, and used to become a
+	// Google query for "pdfs in my downloads" that found nothing real.
+	//
+	// Deliberately narrow phrases ("in my downloads", "on my desktop") rather
+	// than bare words ("desktop", "downloads") — those also show up in
+	// ordinary web queries ("search for desktop wallpapers"), and firing on
+	// the bare word would defer a real web search instead of fixing anything.
+	// A false positive here just costs the slower, model-based path instead
+	// of the instant one; the search still runs correctly either way. A false
+	// negative is the bug this exists to catch, so when even this narrower
+	// phrasing misses one, that is the direction to extend it in.
+	localSearchCue = regexp.MustCompile(`(?i)\b(?:on|in)\s+(?:my|this)\s+` +
+		`(?:desktop|downloads?|documents?|computer|mac|pc|files?)\b`)
+
 	reGoto      = regexp.MustCompile(`(?i)^(?:go\s+to|navigate\s+to|visit|browse\s+to)\s+(.+)$`)
 	reClose     = regexp.MustCompile(`(?i)^(?:close|quit|exit|kill)\s+(?:the\s+)?(.+)$`)
 	reCreateDir = regexp.MustCompile(`(?i)^(?:create|make|new)\s+(?:a\s+)?(?:new\s+)?(?:folder|directory|dir)\s+` +
@@ -658,10 +676,14 @@ func (p Planner) parseSingle(subTask, frontApp string) ([]Step, string, string) 
 	}
 
 	// "search for [query]" — the web only when nothing else is in front to
-	// search in.
+	// search in, and nothing in the phrasing points at this machine instead.
 	if m := reSearch.FindStringSubmatch(text); m != nil {
 		if frontApp != "" && !isBrowser(frontApp) {
 			log.Printf("[aether] searching inside %s rather than the web: %q", frontApp, text)
+			return nil, frontApp, text
+		}
+		if localSearchCue.MatchString(text) {
+			log.Printf("[aether] %q names a location on this machine — deferring to the model rather than guessing a web query", text)
 			return nil, frontApp, text
 		}
 		return p.planWeb(strings.TrimSpace(m[1]), frontApp, true)

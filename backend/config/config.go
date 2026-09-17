@@ -12,8 +12,9 @@
 //   - The model ids are read from the environment. Swapping a model was always
 //     "a one-line change", but the line was in source, so trying one meant
 //     editing code and reverting meant remembering what it used to say. Which
-//     models you can reach depends on the Inference Providers enabled on your
-//     account, so the right value differs per user with no correct default.
+//     models you can reach depends on what you have pulled with `ollama pull`
+//     and on how much memory the machine has, so the right value differs per
+//     user with no correct default.
 package config
 
 import (
@@ -22,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -53,11 +55,24 @@ func platformName() string {
 }
 
 // ---------------------------------------------------------------------------
-// Groq Inference (remote — nothing is downloaded or run locally)
+// Ollama (local — nothing leaves the machine)
 //
-// Three models, one key, one dialect. Groq's endpoint speaks OpenAI
-// chat-completions, so a model is genuinely a one-line change and mixing
-// model families costs nothing.
+// Three models, one local server. No key, because nothing is being billed.
+//
+// # Why the native API rather than the OpenAI-compatible one
+//
+// Ollama serves both, and the OpenAI-compatible endpoint is the obvious
+// choice — until you measure it. It ignores num_ctx, silently truncates any
+// prompt past Ollama's 2k default rather than erroring, and then reports the
+// truncated figure as the prompt's token count. Measured directly: a 13,870
+// token prompt with a marker at the top came back reporting "2050
+// prompt_tokens" and could not recall the marker. The same prompt through
+// /api/chat with options.num_ctx recalled it and reported all 13,870.
+//
+// So every prompt this program sent was being cut to roughly an eighth of
+// itself, invisibly. That is the real reason the memory budgets below are so
+// tight and the reason a screen description could overflow a "4096-token"
+// window: the window was never the model's, it was Ollama's default.
 //
 // The split follows the shape of the work, not a benchmark table:
 //
@@ -71,13 +86,24 @@ func platformName() string {
 //	CHAT      — greetings, thanks, goodbyes, "what can you do". These are
 //	            latency, not intelligence.
 //
-// The two text models also back each other up on the conversation path — same
-// token, same dialect, different weights — so a turn one of them fluffs gets a
+// The two text models also back each other up on the conversation path —
+// same dialect, different weights — so a turn one of them fluffs gets a
 // genuinely different second opinion rather than a re-run of the first.
 // ---------------------------------------------------------------------------
 
-// HFAPIBaseURL is the Groq endpoint. It speaks the OpenAI dialect.
-const HFAPIBaseURL = "https://api.groq.com/openai/v1"
+// OllamaBaseURL is the root the local Ollama server listens on (`ollama
+// serve`), overridable for a non-default host or port. No key is sent or
+// required.
+//
+// A trailing "/v1" is stripped rather than rejected: that is what this
+// setting used to be documented as, it is what Ollama's own OpenAI-compat
+// docs show, and a value carried over from either would otherwise produce a
+// 404 on every call with nothing to explain it.
+func OllamaBaseURL() string {
+	host := modelSlot("AETHER_OLLAMA_HOST", "http://localhost:11434")
+	host = strings.TrimSuffix(strings.TrimSuffix(host, "/"), "/v1")
+	return strings.TrimSuffix(host, "/")
+}
 
 // modelSlot is the model id for one slot, overridable from the environment.
 func modelSlot(env, fallback string) string {
@@ -87,9 +113,9 @@ func modelSlot(env, fallback string) string {
 	return fallback
 }
 
-// The model slots. A slot that goes quiet answers 400 model_not_found, which
-// reaches the frontend as a task that plans nothing — check the id against
-// GET /v1/models before the code.
+// The model slots. A slot naming a model you have not `ollama pull`ed
+// answers 404, which reaches the frontend as a task that plans nothing —
+// check `ollama list` before the code.
 //
 // Functions rather than variables, and that is load-bearing: the entry point
 // loads .env at the top of main, while package-level variables are initialised
@@ -97,88 +123,130 @@ func modelSlot(env, fallback string) string {
 // before the file that overrides it had been opened, and AETHER_VISION_MODEL
 // would silently do nothing. Reading here is a map lookup on a path taken a
 // handful of times per process.
-// The vision slot is the constrained one: it is the only slot that must accept
-// an image, and on Groq today qwen3.6-27b is the only served model that does —
-// `input_modalities` on every other entry of /openai/v1/models is text or audio
-// alone. If this needs changing, check that list first; a text-only model here
-// fails on the screenshot, not on the prompt.
 //
-// The previous default, llama-3.2-90b-vision-preview, was decommissioned by
-// Groq and returned HTTP 400 `model_decommissioned` on every vision call.
-func HFVisionModel() string {
-	return modelSlot("AETHER_VISION_MODEL", "qwen/qwen3.6-27b")
+// The vision slot is the constrained one: it is the only slot that must
+// accept an image, so a text-only model here fails on the screenshot, not on
+// the prompt — pick one from Ollama's vision-capable families (qwen2.5vl,
+// llama3.2-vision, llava, ...).
+func VisionModel() string {
+	return modelSlot("AETHER_VISION_MODEL", "qwen2.5vl")
 }
 
-// Likewise deepseek-r1-distill-llama-70b, decommissioned. gpt-oss-120b is the
-// strongest reasoner Groq still serves at a 131k window. It rejects
-// reasoning_effort:"none" — it wants low/medium/high — which the retry in
-// package hf handles by dropping the field.
-func HFReasoningModel() string {
-	return modelSlot("AETHER_REASONING_MODEL", "openai/gpt-oss-120b")
+func ReasoningModel() string {
+	return modelSlot("AETHER_REASONING_MODEL", "qwen2.5")
 }
 
-func HFChatModel() string {
-	return modelSlot("AETHER_CHAT_MODEL", "llama-3.1-8b-instant")
+func ChatModel() string {
+	return modelSlot("AETHER_CHAT_MODEL", "llama3.2")
 }
 
-// HFModel is the default for a bare client: the vision model, because it is the
-// only one that can do every job — the other two cannot see a screenshot.
-func HFModel() string { return HFVisionModel() }
+// DefaultModel is the default for a bare client: the vision model, because it
+// is the only one that can do every job — the other two cannot see a
+// screenshot.
+func DefaultModel() string { return VisionModel() }
 
-// TokenEnv are the variables checked for a Groq API key, in order.
-var TokenEnv = []string{"GROQ_API_KEY"}
+// ContextWindow is num_ctx: how much of its own context the model is allowed
+// to use, in tokens.
+//
+// This is the single most consequential number here. Ollama's default is
+// 4096 and its OpenAI-compatible endpoint quietly enforced something nearer
+// 2048 — against models that support 32k (qwen2.5) and 128k (qwen2.5vl).
+// Every budget below was tuned under that invisible ceiling.
+//
+// Not simply set to each model's maximum, because context is paid for in
+// memory: the KV cache grows linearly with it, roughly 1GB per 7B model at
+// 16k and double that at 32k. Three models resident on a 24GB machine makes
+// 16k the setting that buys back an 8x window while leaving room to actually
+// run something else. Raise it with AETHER_CONTEXT on a machine with more.
+func ContextWindow() int {
+	return intSlot("AETHER_CONTEXT", 16384)
+}
 
-// Token returns the configured Groq API key, or "".
-func Token() string {
-	for _, name := range TokenEnv {
-		if v := strings.TrimSpace(os.Getenv(name)); v != "" {
-			return v
-		}
+// intSlot is modelSlot for a number: same environment-first rule, but a
+// value that is not a positive integer falls back to the default rather than
+// silently becoming zero — num_ctx=0 would mean "unlimited" to Ollama and
+// hand a 128k window to a machine that cannot hold one.
+func intSlot(env string, fallback int) int {
+	raw := strings.TrimSpace(os.Getenv(env))
+	if raw == "" {
+		return fallback
 	}
-	return ""
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		return fallback
+	}
+	return n
 }
 
 // Request tuning.
 const (
-	HFTemperature    = 0.2
-	HFRequestTimeout = 60 * time.Second
+	Temperature    = 0.2
+	RequestTimeout = 60 * time.Second
 	// A vision request uploads a whole desktop as PNG before the model starts,
-	// and a 27B dense model is not a flash tier. A timeout mid-task aborts the
-	// entire automation rather than merely slowing it down.
-	HFVisionRequestTimeout = 120 * time.Second
+	// and a multimodal model run locally is not a flash-tier API call. A
+	// timeout mid-task aborts the entire automation rather than merely
+	// slowing it down.
+	VisionRequestTimeout = 120 * time.Second
 
 	// Action JSON is terse; a grounded conversational answer needs far more
 	// room, and running out mid-string is what truncates the JSON envelope.
-	HFMaxOutputTokens = 1024
+	MaxOutputTokens = 1024
 	// Vision replies carry a full reasoning sentence about the screen on top of
 	// the action envelope; too tight a ceiling truncates the JSON mid-string,
 	// which reads downstream as a model that cannot answer rather than one cut
 	// off.
-	HFVisionMaxOutputTokens = 2048
-	ConversationMaxTokens   = 1024
+	VisionMaxOutputTokens = 2048
+	ConversationMaxTokens = 1024
 )
 
 // Retry, for the failures that recover on their own.
 //
-// Groq sheds load with 503 "over capacity" and throttles with 429, and both
-// mean "the same request will work shortly" rather than "this request is
-// wrong". Measured on the vision slot during a busy spell: four consecutive
-// 503s, then a 200 — so a single attempt is not a fair test of whether a model
-// can answer, and without this the whole automation step died on the first one.
+// A locally-run model can still answer 503 while it loads into memory, or a
+// gateway in front of it can hiccup — both mean "the same request will work
+// shortly" rather than "this request is wrong". A single attempt is not a
+// fair test of whether a model can answer, and without this the whole
+// automation step would die on the first one.
 //
 // Bounded twice over, by attempts *and* by wall time, because both ends matter.
 // Aether is interactive: a bar that sits silent for a minute retrying is worse
 // than one that says it failed, and a vision step can already cost two minutes
 // on its own before any of this is added to it.
 const (
-	HFMaxRetries     = 4
-	HFRetryBaseDelay = 500 * time.Millisecond
-	HFRetryMaxDelay  = 8 * time.Second
+	MaxRetries     = 4
+	RetryBaseDelay = 500 * time.Millisecond
+	RetryMaxDelay  = 8 * time.Second
 	// The ceiling on time spent *waiting* between attempts, request time
 	// excluded. A Retry-After longer than what is left of this is a rate limit
 	// measured in minutes — a daily quota rather than a busy second — and
 	// sleeping on it would hang the task for no gain.
-	HFRetryBudget = 20 * time.Second
+	RetryBudget = 20 * time.Second
+)
+
+// The volunteered remark after a task — see worker.notice.
+const (
+	// NoticeMaxTokens has to cover the whole JSON envelope, not the sentence
+	// inside it.
+	//
+	// It was 120 — a sentence's worth, on the theory that a budget large
+	// enough for a paragraph invites one. That reasoning was right about the
+	// sentence and wrong about the reply: the model also fills in "reasoning",
+	// and when it writes a verbose one the envelope runs past the cap and is
+	// cut mid-string. The truncated JSON then fails to parse, Infer falls back
+	// to treating the raw text as prose, and NoticeMaxChars drops the result
+	// for length — so a genuine observation is lost, silently, and looks
+	// exactly like the model having nothing to say.
+	//
+	// Measured at 120: one run in three came back truncated that way. The cap
+	// on what the user actually sees is NoticeMaxChars, which is unchanged;
+	// this one only has to be generous enough to finish a sentence.
+	NoticeMaxTokens = 300
+
+	// NoticeMaxChars is the ceiling a reply has to stay under to be shown at
+	// all. One sentence was the instruction; a reply past this length is one
+	// that stopped following the brief, and the brief is the only thing
+	// standing between "occasionally says something useful" and "comments on
+	// everything".
+	NoticeMaxChars = 220
 )
 
 // LoopDelay is the pause between automation iterations.
@@ -195,19 +263,37 @@ const WebSearchURL = "https://www.google.com/search?q={query}&safe=active"
 // ---------------------------------------------------------------------------
 // Persistent memory
 //
-// Budgets are deliberately tight. Conversational memory was disabled in this
-// codebase once already because an unbounded history made a small model answer
-// "I don't know" to everything — recall has to stay small enough that the
-// actual question still dominates the prompt.
+// Budgets are bounded, not tight. They used to be tight — five facts, 500
+// characters — for a reason that turned out to be wrong twice over.
+//
+// The stated reason was that an unbounded history once made a small model
+// answer "I don't know" to everything, so recall had to stay small enough
+// that the actual question still dominated the prompt. That is true of a
+// prompt where recall is a large *fraction* of the window. It was measured
+// against a window of 2048 tokens that nobody knew was 2048: Ollama's
+// OpenAI-compatible endpoint was silently truncating every request (see
+// ContextWindow). Five facts against 2048 tokens is a quarter of everything
+// the model could see. The same five facts against 16384 are a rounding
+// error — and the question still dominates.
+//
+// So these are raised to what continuity actually needs. An assistant that
+// forgets what you told it last week is not one you trust with anything; the
+// budget that prevents that is the one worth spending. The ceiling that
+// remains exists because recall is prepended and the JSON rule has to stay
+// the last thing read, not because the model cannot hold it.
+//
+// Still bounded, and deliberately well under the window: the screen
+// description on the vision path shares that space, and a recall block that
+// crowds it out trades a memory for a misread button.
 // ---------------------------------------------------------------------------
 const (
 	MemoryDBFilename    = "memory.db"
 	ShortcutDBFilename  = "shortcut_commands.db"
-	MemoryRecallLimit   = 5   // facts injected per turn
-	MemoryRecallChars   = 500 // ceiling on the injected fact block
-	MemoryTurnsInjected = 3   // prior exchanges replayed into the prompt
-	MemoryTurnsChars    = 600 // ceiling on the injected transcript
-	MemoryTurnHistory   = 200 // turns retained on disk before pruning
+	MemoryRecallLimit   = 20   // facts injected per turn
+	MemoryRecallChars   = 2000 // ceiling on the injected fact block
+	MemoryTurnsInjected = 10   // prior exchanges replayed into the prompt
+	MemoryTurnsChars    = 3000 // ceiling on the injected transcript
+	MemoryTurnHistory   = 500  // turns retained on disk before pruning
 )
 
 // Sidecar supervision.
@@ -369,7 +455,7 @@ const (
 	// VisionStallLimit is how many consecutive actions may leave the screen
 	// completely unchanged before the loop gives up and says so. Without this
 	// the only way out of a loop clicking a dead control was to exhaust the
-	// whole step budget, one cloud round-trip at a time.
+	// whole step budget, one full vision inference at a time.
 	VisionStallLimit = 4
 
 	// VisionMisfireLimit is how many consecutive steps whose stated
@@ -498,15 +584,27 @@ const PerceptionChangeThreshold = 4
 // VisionImageMaxWidth is the widest image sent to the vision model.
 //
 // Text detection runs on the full-resolution buffer and is unaffected; only the
-// encoded copy is scaled. The vision path is bounded by a tokens-per-minute
-// ceiling rather than by latency, and image tokens scale with area, so halving
-// the width quarters the cost of the single most expensive thing this program
-// sends.
+// encoded copy is scaled. Image tokens scale with area, so halving the width
+// quarters them — and on a local model that is paid in prefill time and in
+// memory, on the single largest input this program produces, once per step for
+// up to MaxVisionSteps steps. Raise it only against a measured win in what the
+// model can actually read.
 const VisionImageMaxWidth = 1280
 
 // ---------------------------------------------------------------------------
 // Plan complexity and claim detection
 // ---------------------------------------------------------------------------
+
+// MaxDecomposeDepth is how many times a goal may be broken into smaller
+// goals before the interaction loop gets what is left.
+//
+// Three, because the cost is a model call per node and the benefit falls off
+// fast: the first split turns an outcome into tasks, the second turns tasks
+// into actions, and a third is the margin for a task that was genuinely
+// nested. Past that the model is padding, and a runaway recursion on a live
+// desktop is worse than one honest "I could not break this down" — the
+// interaction loop can still see the screen and try.
+const MaxDecomposeDepth = 3
 
 // ComplexPlanSteps is the plan length above which a task needs approval.
 //
@@ -534,6 +632,24 @@ const ClaimMinWords = 5
 const (
 	ShellTimeout     = 120 * time.Second
 	ShellOutputChars = 800 // per stream, when reporting back to the user
+)
+
+// ---------------------------------------------------------------------------
+// File search
+//
+// Unlike shell, this needs no confirmation — the underlying call (mdfind on
+// macOS) only reads Spotlight's index, so there is nothing here to approve.
+// It still needs a bound: an unindexed volume or a scope that turns out to
+// cover far more than expected must not hang the worker with the command bar
+// hidden, the same reasoning ShellTimeout exists for.
+// ---------------------------------------------------------------------------
+const (
+	FileSearchTimeout = 10 * time.Second
+	// FileSearchMaxResults caps what is read back into the prompt. A search
+	// with no narrowing scope or kind can genuinely return tens of thousands
+	// of paths (measured: ~18,600 for "every image under the home
+	// directory") — useless as a list and expensive as tokens either way.
+	FileSearchMaxResults = 20
 )
 
 // ---------------------------------------------------------------------------

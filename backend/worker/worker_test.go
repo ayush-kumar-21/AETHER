@@ -1,15 +1,20 @@
 package worker
 
 import (
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/azuredrive/aether/backend/claims"
+	"github.com/azuredrive/aether/backend/classifier"
 	"github.com/azuredrive/aether/backend/config"
 	"github.com/azuredrive/aether/backend/dispatch"
+	"github.com/azuredrive/aether/backend/llm"
 	"github.com/azuredrive/aether/backend/memory"
 	"github.com/azuredrive/aether/backend/planner"
 	"github.com/azuredrive/aether/backend/protocol"
@@ -171,8 +176,15 @@ func (m *fakeMessenger) delivered() []string {
 	return append([]string(nil), m.sent...)
 }
 
-// newTestWorker builds a worker with no token, so every model path is
-// unavailable and the deterministic behaviour is what gets exercised.
+// unreachableModelEndpoint is nothing — a connect-refused address, not a
+// slow timeout — so a test's default engines fail fast without depending on
+// whether the machine running the suite happens to have `ollama serve` up.
+const unreachableModelEndpoint = "http://127.0.0.1:1"
+
+// newTestWorker builds a worker whose model engines all point at an address
+// nothing listens on, so every model call fails immediately and the
+// deterministic behaviour is what gets exercised. A test that needs a model
+// to actually answer passes its own Vision/Reason/Chat (see visionClient).
 func newTestWorker(t *testing.T, opts Options) (*Worker, *recorder) {
 	t.Helper()
 	rec := &recorder{}
@@ -203,9 +215,21 @@ func newTestWorker(t *testing.T, opts Options) (*Worker, *recorder) {
 		}
 	}
 
-	// Tokenless clients: hf.New reads the environment, and the suite must not
-	// depend on whether the developer running it has GROQ_API_KEY exported.
-	t.Setenv("GROQ_API_KEY", "")
+	if opts.Vision == nil {
+		opts.Vision = llm.NewWithEndpoint("test-vision", unreachableModelEndpoint)
+	}
+	if opts.Reason == nil {
+		// A test that scripts the vision model means to script the whole
+		// interaction loop, and since the split that loop takes two models:
+		// the vision one describes the screen, the reasoning one decides from
+		// the description. Leaving Reason unreachable here would send every
+		// scripted test down the single-model fallback instead of the path it
+		// meant to exercise — passing, but proving something else.
+		opts.Reason = opts.Vision
+	}
+	if opts.Chat == nil {
+		opts.Chat = llm.NewWithEndpoint("test-chat", unreachableModelEndpoint)
+	}
 
 	w := New(opts)
 	// Continuous capture is an outward call like any other. Left at its default
@@ -231,10 +255,10 @@ func newTestWorker(t *testing.T, opts Options) (*Worker, *recorder) {
 type confirmations struct {
 	mu      sync.Mutex
 	answers []bool
-	seen    []string
 }
 
-// answerConfirmations installs the answers and returns what the user was shown.
+// answerConfirmations answers every confirmation request with the next of
+// answers, reusing the last one once they run out.
 func answerConfirmations(rec *recorder, w *Worker, answers ...bool) *confirmations {
 	c := &confirmations{answers: answers}
 	rec.onEvent(func(e protocol.Event) {
@@ -242,7 +266,6 @@ func answerConfirmations(rec *recorder, w *Worker, answers ...bool) *confirmatio
 			return
 		}
 		c.mu.Lock()
-		c.seen = append(c.seen, e.Text)
 		answer := true
 		if len(c.answers) > 0 {
 			answer = c.answers[0]
@@ -257,12 +280,6 @@ func answerConfirmations(rec *recorder, w *Worker, answers ...bool) *confirmatio
 		w.Confirm(answer)
 	})
 	return c
-}
-
-func (c *confirmations) summaries() []string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return append([]string(nil), c.seen...)
 }
 
 // planTrace reduces the event stream to the two things whose order matters: a
@@ -623,7 +640,7 @@ func TestGroundPromptCarriesCorrectionRuleOnBothPaths(t *testing.T) {
 	}
 }
 
-func TestNoTokenIsReportedRatherThanGuessedAround(t *testing.T) {
+func TestAnUnreachableModelIsReportedRatherThanGuessedAround(t *testing.T) {
 	w, rec := newTestWorker(t, Options{})
 	w.Submit("what is the capital of Australia")
 	rec.waitForFinished(t)
@@ -632,8 +649,8 @@ func TestNoTokenIsReportedRatherThanGuessedAround(t *testing.T) {
 	if len(errs) == 0 {
 		t.Fatalf("no error emitted; events: %v", rec.snapshot())
 	}
-	if !strings.Contains(errs[0], "GROQ_API_KEY") {
-		t.Errorf("error = %q, want it to name the missing token", errs[0])
+	if !strings.Contains(errs[0], "ollama") {
+		t.Errorf("error = %q, want it to name the missing local model", errs[0])
 	}
 }
 
@@ -1021,7 +1038,7 @@ func TestDeniedPlanRunsNothing(t *testing.T) {
 		harmless("one"), harmless("two"), harmless("three"),
 		harmless("four"), harmless("five"), harmless("six"),
 	}
-	if ok, stop := w.runPlan(actions, "download the report", true); ok || !stop {
+	if ok, stop, _ := w.runPlan(actions, "download the report", true); ok || !stop {
 		t.Errorf("denied plan returned ok=%v stop=%v, want the run stopped", ok, stop)
 	}
 
@@ -1050,7 +1067,7 @@ func TestABlockedPlanOffersThePartItCanDo(t *testing.T) {
 		harmless("go to statements"),
 		{"action": "blocked", "text": reason},
 	}
-	if _, stop := w.runPlan(actions, "download my statement", false); !stop {
+	if _, stop, _ := w.runPlan(actions, "download my statement", false); !stop {
 		t.Error("a blocked plan let the goal fall through to the vision loop")
 	}
 
@@ -1082,7 +1099,7 @@ func TestAPlanBlockedFromTheStartJustSaysSo(t *testing.T) {
 
 	reason := "That needs a payment I can't make for you."
 	blockedOnly := []dispatch.Action{{"action": "blocked", "text": reason}}
-	if ok, stop := w.runPlan(blockedOnly, "buy it", false); ok || !stop {
+	if ok, stop, _ := w.runPlan(blockedOnly, "buy it", false); ok || !stop {
 		t.Errorf("wholly blocked plan returned ok=%v stop=%v, want the run stopped", ok, stop)
 	}
 
@@ -1101,7 +1118,7 @@ func TestAModeratePlanRunsWithoutAsking(t *testing.T) {
 	answerConfirmations(rec, w, true)
 
 	actions := []dispatch.Action{harmless("one"), {"action": "done", "text": "finished"}}
-	if ok, stop := w.runPlan(actions, "wait a moment", false); !ok || stop {
+	if ok, stop, _ := w.runPlan(actions, "wait a moment", false); !ok || stop {
 		t.Errorf("moderate plan returned ok=%v stop=%v, want it simply run", ok, stop)
 	}
 	if rec.has(protocol.EventConfirmRequest) {
@@ -1133,6 +1150,203 @@ func TestShellInsideApprovedPlanStillConfirms(t *testing.T) {
 	}
 	if !strings.Contains(confirms[1], command) {
 		t.Errorf("second confirmation did not show the command: %q", confirms[1])
+	}
+}
+
+// TestExecuteStepsSurfacesShellOutputAsExtra covers the fix behind
+// search_files' result actually reaching the user: without it, a plan whose
+// only informative step was a shell command (or now, search_files) reported
+// nothing but "Done: Completed N automation steps.", discarding the one
+// thing the task asked for. Exercised through shell rather than
+// search_files because shell is the cross-platform one — search_files is
+// darwin-only, and this worker suite runs on every OS in CI.
+func TestExecuteStepsSurfacesShellOutputAsExtra(t *testing.T) {
+	w, rec := newTestWorker(t, Options{})
+	answerConfirmations(rec, w, true) // the shell step's own confirmation
+
+	actions := []dispatch.Action{
+		{"action": "shell", "command": "echo hello-from-shell"},
+	}
+	ok, extra := w.executeSteps(actions, "")
+	if !ok {
+		t.Fatalf("executeSteps failed; extra=%v", extra)
+	}
+	if len(extra) != 1 || !strings.Contains(extra[0], "hello-from-shell") {
+		t.Errorf("extra = %v, want the shell command's own output carried through", extra)
+	}
+}
+
+// TestExecuteStepsLeavesExtraEmptyForOrdinarySteps is the regression guard on
+// the same change: click/type/wait/launch results are confirmations, not
+// information, and must not start appearing in the final response just
+// because the mechanism now exists.
+func TestExecuteStepsLeavesExtraEmptyForOrdinarySteps(t *testing.T) {
+	w, _ := newTestWorker(t, Options{})
+	ok, extra := w.executeSteps([]dispatch.Action{harmless("one"), harmless("two")}, "")
+	if !ok {
+		t.Fatal("executeSteps failed")
+	}
+	if len(extra) != 0 {
+		t.Errorf("extra = %v, want none for steps with nothing to surface", extra)
+	}
+}
+
+// TestSubstantiveIntentsGetTheReasoningModelFirst pins the routing fix behind
+// a failure that no automatic check could have caught.
+//
+// With the fast 3B chat model answering everything first, "are you
+// conscious?" came back as the persona's own instructions repeated verbatim —
+// second-person pronouns included — and "who are you?" claimed in one
+// sentence to send messages and in the next to be unable to. Both are fluent,
+// both are wrong, and neither is a failure by IsFailureReply, so the 7B
+// reasoner was never consulted. The guard has to be on the order itself.
+func TestSubstantiveIntentsGetTheReasoningModelFirst(t *testing.T) {
+	w, _ := newTestWorker(t, Options{})
+
+	// A claim about what Aether is, what it can do, or about the world. A
+	// confident wrong answer here is one the user discovers later.
+	for _, intent := range []classifier.Intent{
+		classifier.Identity, classifier.Capabilities,
+		classifier.GeneralChat, classifier.Wellbeing,
+	} {
+		if got := w.enginesFor(intent); got[0] != w.reason {
+			t.Errorf("%s asks the chat model first; a wrong answer to this one "+
+				"is a claim the user acts on", intent)
+		}
+	}
+
+	// Reflexes. There is no wrong answer to "thanks", and these are the
+	// messages where waiting is most noticeable.
+	for _, intent := range []classifier.Intent{
+		classifier.Greeting, classifier.Acknowledgement, classifier.Farewell,
+	} {
+		if got := w.enginesFor(intent); got[0] != w.chat {
+			t.Errorf("%s waits on the reasoning model for a reflex reply", intent)
+		}
+	}
+
+	// Both engines stay reachable either way: the second is a real fallback,
+	// and dropping it would turn a slow answer into no answer.
+	if got := w.enginesFor(classifier.Identity); len(got) != 2 {
+		t.Errorf("enginesFor returned %d engines, want both", len(got))
+	}
+}
+
+// noticeClient answers the volunteered-remark call with whatever the model
+// is scripted to say, so the guards around it can be tested without one.
+func noticeClient(t *testing.T, reply string) *llm.Client {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		body, _ := json.Marshal(map[string]any{"action": "respond", "text": reply,
+			"reasoning": "scripted"})
+		json.NewEncoder(w).Encode(map[string]any{
+			"done_reason": "stop",
+			"message":     map[string]any{"role": "assistant", "content": string(body)},
+		})
+	}))
+	t.Cleanup(srv.Close)
+	return llm.NewWithEndpoint("test-notice", srv.URL)
+}
+
+// TestTheVolunteeredRemarkStaysSilentByDefault covers the guards that decide
+// whether Aether says something it was not asked for.
+//
+// The model's own judgement is not enough here and was never going to be:
+// asked "anything to add?", a model finds something, because producing text
+// is what it does. An assistant that comments on every task is one you stop
+// reading, which costs the remarks that mattered rather than just the noise.
+// So the refusal token is matched in code, and a reply that outgrew the one
+// sentence it was asked for is dropped as the essay it became.
+func TestTheVolunteeredRemarkStaysSilentByDefault(t *testing.T) {
+	silent := []struct{ name, reply string }{
+		{"the bare refusal", "NOTHING"},
+		{"punctuated", "NOTHING."},
+		{"wrapped in the sentence it could not resist", "NOTHING to add here."},
+		{"lower case", "nothing"},
+		{"empty", ""},
+	}
+	for _, c := range silent {
+		w, _ := newTestWorker(t, Options{Reason: noticeClient(t, c.reply)})
+		if got := w.notice("find my pdfs", "Found 3 files."); got != "" {
+			t.Errorf("%s: volunteered %q, want silence", c.name, got)
+		}
+	}
+
+	// An over-long reply is a reply that stopped following the brief.
+	essay := strings.Repeat("This is a long observation that runs on. ", 10)
+	w, _ := newTestWorker(t, Options{Reason: noticeClient(t, essay)})
+	if got := w.notice("find my pdfs", "Found 3 files."); got != "" {
+		t.Errorf("volunteered %d chars, want it dropped for length", len(got))
+	}
+
+	// And the case the feature exists for: one short, specific sentence.
+	const real = "Two of those three PDFs are byte-identical copies."
+	w2, _ := newTestWorker(t, Options{Reason: noticeClient(t, real)})
+	if got := w2.notice("find my pdfs", "Found 3 files."); got != real {
+		t.Errorf("notice = %q, want the remark itself", got)
+	}
+}
+
+// TestTheVolunteeredRemarkRidesTheReplyItCannotInterrupt pins the property
+// that makes this safe to have on at all: it is appended to the answer the
+// task was already sending, never emitted on its own. Aether stays silent
+// until spoken to.
+func TestTheVolunteeredRemarkRidesTheReplyItCannotInterrupt(t *testing.T) {
+	const remark = "The folder you searched is a symlink to an external disk."
+	w, _ := newTestWorker(t, Options{Reason: noticeClient(t, remark)})
+
+	got := w.withNotice("find my pdfs", "Found 3 files.", []string{"Found 3 files."})
+	if !strings.HasPrefix(got, "Found 3 files.") {
+		t.Errorf("got %q, want the original answer kept intact and first", got)
+	}
+	if !strings.Contains(got, remark) {
+		t.Errorf("got %q, want the remark carried along with it", got)
+	}
+}
+
+func TestPlanAnsweredTrustsAnExplicitDone(t *testing.T) {
+	actions := []dispatch.Action{harmless("one"), {"action": "done", "text": "finished"}}
+	if !planAnswered(actions, nil) {
+		t.Error("an explicit done step was not recognised as answering the goal")
+	}
+}
+
+// TestPlanAnsweredTrustsAResultEvenWithoutDone covers the fix behind it: a
+// plan that never says "done" but did produce a real answer (search_files,
+// shell) must not fall through to the vision loop hunting for something to
+// click — there is nothing on screen related to an answer that already
+// arrived as text.
+func TestPlanAnsweredTrustsAResultEvenWithoutDone(t *testing.T) {
+	actions := []dispatch.Action{{"action": "search_files", "kind": "image"}}
+	if !planAnswered(actions, []string{`No files matched "kind:image" in /Users/x/Desktop.`}) {
+		t.Error("a plan with a real result but no done step was not recognised as answering the goal")
+	}
+}
+
+func TestPlanAnsweredIsFalseForAnUnfinishedPlanWithNothingToShow(t *testing.T) {
+	// The ordinary case this must not regress: a plan that ran out before
+	// reaching the goal, with nothing informative produced, still hands off
+	// to the vision loop as before.
+	actions := []dispatch.Action{harmless("one"), harmless("two")}
+	if planAnswered(actions, nil) {
+		t.Error("an unfinished plan with nothing to show was treated as answered")
+	}
+}
+
+func TestCompletionMessageFallsBackToStepCountWhenNothingToSurface(t *testing.T) {
+	got := completionMessage(3, "", nil)
+	if got != "Done: Completed 3 automation steps." {
+		t.Errorf("got %q", got)
+	}
+}
+
+func TestCompletionMessageShowsExtraInsteadOfTheStepCount(t *testing.T) {
+	got := completionMessage(2, " planned", []string{`Found 3 file(s) matching "kind:pdf" in /Users/x/Downloads:`})
+	if strings.Contains(got, "Completed") {
+		t.Errorf("got %q, want the real result instead of the generic count", got)
+	}
+	if !strings.Contains(got, "Found 3 file(s)") {
+		t.Errorf("got %q, want the search result surfaced", got)
 	}
 }
 

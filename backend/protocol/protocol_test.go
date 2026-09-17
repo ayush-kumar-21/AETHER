@@ -47,15 +47,15 @@ func TestEveryEventCarriesItsName(t *testing.T) {
 }
 
 func TestReadyCarriesTheModelsAndTheTokenFlag(t *testing.T) {
-	// has_token false makes the frontend explain that deterministic automation
+	// models_ready false makes the frontend explain that deterministic automation
 	// still works but conversation does not — a very different message from a
 	// backend that failed to start.
 	got := decode(t, Ready(map[string]string{
 		"vision": "v", "reasoning": "r", "chat": "c",
 	}, false))
 
-	if got["has_token"] != false {
-		t.Errorf("has_token = %v, want false", got["has_token"])
+	if got["models_ready"] != false {
+		t.Errorf("models_ready = %v, want false", got["models_ready"])
 	}
 	models, ok := got["models"].(map[string]any)
 	if !ok || models["vision"] != "v" || models["chat"] != "c" {
@@ -63,12 +63,12 @@ func TestReadyCarriesTheModelsAndTheTokenFlag(t *testing.T) {
 	}
 }
 
-func TestHasTokenSurvivesBeingFalse(t *testing.T) {
+func TestModelsReadySurvivesBeingFalse(t *testing.T) {
 	// A plain bool with omitempty would vanish when false, and the frontend
 	// cannot tell an absent flag from a true one.
 	line := Ready(nil, false).Line()
-	if !strings.Contains(line, `"has_token":false`) {
-		t.Errorf("line = %q, want has_token present and false", line)
+	if !strings.Contains(line, `"models_ready":false`) {
+		t.Errorf("line = %q, want models_ready present and false", line)
 	}
 }
 

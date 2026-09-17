@@ -2,17 +2,23 @@ package worker
 
 import (
 	"regexp"
-	"strings"
 
 	"github.com/azuredrive/aether/backend/classifier"
 )
 
 // Automation vs. conversation routing.
 //
-// Matching automation verbs *anywhere* in the message misroutes far too much
-// ordinary chat: "tell me about google", "how do I find peace" and "make me
-// laugh" all contain command words. So the verb has to lead the message, and
-// anything phrased as a question is conversation regardless of its verbs.
+// The decision itself is a trained model now — classifier.IsAutomation, fed
+// by route_train.py. What is left here is the gate in front of it and the
+// verb patterns, which still serve the segment splitter.
+//
+// The patterns used to be stage 1 of the routing decision, with a model call
+// behind them. They were measured against the trained router over 168
+// labelled messages and broke four of them while rescuing none: "close the
+// door behind you" and "open a bottle for the guests" lead with a command
+// verb and are not commands. Matching automation verbs *anywhere* misroutes
+// even more ordinary chat — "tell me about google", "how do I find peace" —
+// which is why the verb has to lead, and why a question is never automation.
 
 // commandPrefix is optional politeness that may precede the command verb.
 const commandPrefix = `(?:please\s+|can\s+you\s+|could\s+you\s+|would\s+you\s+|` +
@@ -63,13 +69,16 @@ var questionForm = regexp.MustCompile(`(?i)^\s*(what|why|how|who|when|where|whic
 	`did|should|shall|may|might|can\s+i|could\s+i|tell\s+me|explain|` +
 	`describe|define|summari[sz]e|write\s+me|give\s+me)\b`)
 
-// IsAutomationTask reports whether this message should drive the desktop rather
-// than start a chat.
+// IsAutomationTask reports whether this message opens with a desktop command.
 //
-// Stage 1 of two. Fast, free and predictable, but finite by construction: it
-// only knows the verbs and nouns written into it. A false here means "no
-// pattern matched", not "this is conversation" — see
-// worthAskingAboutAutomation.
+// No longer the routing decision — routeSegment asks classifier.IsAutomation.
+// This is the segment splitter's test for "does the tail of this sentence
+// start a second command", where a conservative, leading-verb pattern is
+// exactly what is wanted and a false means "no pattern matched".
+//
+// ponytail: the splitter keeps the patterns while the router uses the model.
+// Upgrade when the splitter is measured against a labelled set of its own —
+// the router's numbers say nothing about where a sentence should be cut.
 func IsAutomationTask(task string) bool {
 	if questionForm.MatchString(task) {
 		return false
@@ -77,24 +86,23 @@ func IsAutomationTask(task string) bool {
 	return automationCommand.MatchString(task) || automationObject.MatchString(task)
 }
 
-// worthAskingAboutAutomation reports whether this message is worth one model
-// call to route properly.
+// worthRoutingAsAutomation reports whether the trained router should be asked
+// about this message at all.
 //
-// The verb lists above will never cover every phrasing — "my downloads folder
-// is a mess" is a chore stated as an observation, and no pattern separates it
-// from "my week was a mess". So the tail goes to a model, the same two-stage
-// shape the messaging grammar uses.
+// The router was trained on the messages that actually reach this decision:
+// route_gold.py holds no questions and no greetings, because both are
+// answered before routing. Handing it either asks about a shape it has never
+// seen, so the gate is part of the model's contract rather than an
+// optimisation in front of it.
 //
-// The gate is what keeps chat free: a question is conversation whatever it
-// contains, and anything the deterministic classifier already recognises —
-// greetings, thanks, farewells, "who are you" — never reaches here.
-func worthAskingAboutAutomation(task string, intent classifier.Intent) bool {
+// The old version also refused anything under three words, to avoid spending
+// a model call on "ugh". That call now costs 13µs, and the guard was refusing
+// "open chrome" for the same reason — so the short forms were trained in
+// instead (SHORT_COMMANDS and INTERJECTIONS in route_generate.py) and the
+// guard is gone.
+func worthRoutingAsAutomation(task string, intent classifier.Intent) bool {
 	if questionForm.MatchString(task) {
 		return false
 	}
-	if intent != classifier.GeneralChat {
-		return false
-	}
-	// A bare interjection is not a desktop chore, and there are a lot of them.
-	return len(strings.Fields(task)) >= 3
+	return intent == classifier.GeneralChat
 }

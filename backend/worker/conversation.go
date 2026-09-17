@@ -9,7 +9,7 @@ import (
 	"github.com/azuredrive/aether/backend/classifier"
 	"github.com/azuredrive/aether/backend/config"
 	"github.com/azuredrive/aether/backend/facts"
-	"github.com/azuredrive/aether/backend/hf"
+	"github.com/azuredrive/aether/backend/llm"
 	"github.com/azuredrive/aether/backend/memory"
 	"github.com/azuredrive/aether/backend/protocol"
 	"github.com/azuredrive/aether/backend/rag"
@@ -32,8 +32,9 @@ var intentPrompt = map[classifier.Intent]string{
 
 // runConversation answers the user in words — no screenshot, no automation.
 //
-// The engine is remote and there is only one kind of it, so an absent token is
-// terminal here — reported rather than guessed around.
+// Two engines answer here, chat first and reasoning as the fallback. Both run
+// locally, so a failure is the server being down or the model never having
+// been pulled — reported rather than guessed around.
 //
 // Conversation is stateless at the prompt level. An earlier version replayed
 // the whole exchange back into every request, and the model answered "I don't
@@ -142,39 +143,22 @@ func (w *Worker) runConversation(task string) {
 		userContent = groundPrompt(task, *ragResult)
 	}
 
-	// 2b. Offline is terminal for conversation. Both engines are remote, so
-	//     saying so immediately beats two stacked timeouts followed by the same
-	//     admission.
-	if ragResult != nil && !ragResult.Online {
-		w.emit(protocol.Errorf("%s", "I can't reach the network, and I no longer run a "+
-			"local model — so I can't answer this one. Automation that doesn't "+
-			"need a model still works."))
-		return
-	}
-
-	// 2c. Chat answers first, always — it's the fast model, and reasoning is
-	//     for tasks that actually need it, not just any open-ended question.
+	// 2b. Being offline is no longer terminal: the model runs on this machine,
+	//     so an unreachable network costs the *evidence*, not the answer.
+	//     groundPrompt has already folded rag.OfflineFallback into userContent
+	//     above, which is what tells the model to answer only if confident and
+	//     to say plainly that nothing was verified.
 	//
-	// Reasoning is the fallback. A single-engine version could only report
-	// failure; a second model on the same token is a genuinely different
-	// attempt rather than a re-run of the first, which is the one case where
-	// retrying is worth the wait.
-	engines := []*hf.Client{w.chat, w.reason}
+	// 2c. The order depends on the intent — see enginesFor.
+	//
+	// Whichever runs second is a genuine fallback rather than a retry: a model
+	// with different weights is a different attempt, which is the one case
+	// where trying again is worth the wait.
+	engines := w.enginesFor(intent)
 
-	anyAvailable := false
-	for _, e := range engines {
-		if e.Available() {
-			anyAvailable = true
-		}
-	}
-	if !anyAvailable {
-		w.emit(protocol.Errorf("%s", config.NoModelMessage))
-		return
-	}
-
-	messages := []hf.Message{
-		hf.TextMessage("system", systemPrompt),
-		hf.TextMessage("user", userContent),
+	messages := []llm.Message{
+		llm.TextMessage("system", systemPrompt),
+		llm.TextMessage("user", userContent),
 	}
 
 	for position, engine := range engines {
@@ -186,7 +170,7 @@ func (w *Worker) runConversation(task string) {
 		}
 		action := engine.Infer(messages, true, config.ConversationMaxTokens)
 		reply := replyText(action)
-		if !hf.IsFailureReply(reply) {
+		if !llm.IsFailureReply(reply) {
 			log.Printf("[aether] conversation answered by %s", engine.Model())
 			w.emitGrounded(reply, ragResult)
 			return
@@ -194,8 +178,43 @@ func (w *Worker) runConversation(task string) {
 		log.Printf("[aether] %s did not answer this turn", engine.Model())
 	}
 
-	w.emit(protocol.Errorf("%s", "I couldn't reach the language model. Check your "+
-		"connection and that GROQ_API_KEY is still valid."))
+	w.emit(protocol.Errorf("%s", "I couldn't reach the language model. Check that "+
+		"`ollama serve` is running and the configured model has been pulled."))
+}
+
+// enginesFor puts the right model first for the question being asked.
+//
+// Both engines still run if the first produces nothing, so this changes which
+// model *usually* answers rather than what is reachable. That distinction is
+// the whole reason it matters: the fallback only fires on an outright
+// failure, and the failure being guarded against here is not an error — it is
+// a small model producing a fluent, wrong answer that no automatic check can
+// catch.
+//
+// Measured, with llama3.2:3b answering everything first: asked "are you
+// conscious?" it repeated the persona's own instructions back verbatim,
+// second-person pronouns and all, and asked "who are you?" it claimed in one
+// sentence to send messages and in the next to be unable to. Neither reply is
+// a failure by IsFailureReply, so the 7B reasoner was never consulted about
+// either.
+//
+// The split is by what a wrong answer costs, not by how hard the question
+// looks:
+//
+//   - Greeting, acknowledgement, farewell are reflexes. There is no wrong
+//     answer to "thanks", and these are the messages where latency is most
+//     noticeable because there is nothing else to wait for.
+//   - Everything else makes a claim — about what Aether is, what it can do,
+//     or about the world. A confident wrong answer there is the kind the user
+//     finds out about later, so it gets the better model first and the extra
+//     second that costs.
+func (w *Worker) enginesFor(intent classifier.Intent) []*llm.Client {
+	switch intent {
+	case classifier.Greeting, classifier.Acknowledgement, classifier.Farewell:
+		return []*llm.Client{w.chat, w.reason}
+	default:
+		return []*llm.Client{w.reason, w.chat}
+	}
 }
 
 // replyText pulls the answer out of an action object, falling back to the
@@ -345,7 +364,7 @@ func groundPrompt(task string, result rag.Result) string {
 // researched, and the links are pure noise to someone whose question did not
 // get answered.
 func (w *Worker) emitGrounded(reply string, result *rag.Result) {
-	if result != nil && result.Grounded() && !hf.IsFailureReply(reply) {
+	if result != nil && result.Grounded() && !llm.IsFailureReply(reply) {
 		if footer := result.CitationFooterFor(reply); footer != "" {
 			reply = reply + "\n\n" + footer
 		}
@@ -353,7 +372,7 @@ func (w *Worker) emitGrounded(reply string, result *rag.Result) {
 
 	// Log the answer, not the citation footer — replaying a wall of URLs into
 	// the next turn's context would crowd out the conversation.
-	if !hf.IsFailureReply(reply) {
+	if !llm.IsFailureReply(reply) {
 		w.addTurn("assistant", strings.SplitN(reply, "\n\nSources:", 2)[0])
 	}
 
@@ -517,19 +536,19 @@ func (w *Worker) summarisePage(question, page string) string {
 		return ""
 	}
 
-	reply := w.chat.Infer([]hf.Message{
-		hf.TextMessage("system",
+	reply := w.chat.Infer([]llm.Message{
+		llm.TextMessage("system",
 			"You condense one web page against one question. Report only what "+
 				"this page actually says about it — no outside knowledge, no "+
 				"guessing at what it might mean. If the page does not address "+
 				"the question, say exactly that in one line. Never invent a "+
 				"fact, a figure or a date that is not in the text."),
-		hf.TextMessage("user", "QUESTION: "+question+"\n\nPAGE:\n"+page+
+		llm.TextMessage("user", "QUESTION: "+question+"\n\nPAGE:\n"+page+
 			"\n\nWhat does this page say about the question? Six sentences at most."),
 	}, false, config.ConversationMaxTokens)
 
 	text := replyText(reply)
-	if hf.IsFailureReply(text) {
+	if llm.IsFailureReply(text) {
 		return ""
 	}
 	return text

@@ -78,6 +78,68 @@ service Apps {
   rpc WaitFrontmost(WaitRequest) returns (WaitResult);
 }
 
+// Synthetic keyboard and mouse input.
+//
+// Moving here from the Go/Objective-C cgo path (backend/sys/input_darwin.m)
+// puts every OS actuation in one supervised process. It also fails in the
+// right direction: if the sidecar is not running, no synthetic input can be
+// produced at all, so an automation run cannot half-execute against a desktop
+// the user is still using.
+//
+// The kill switch deliberately did NOT move. It stays in-process in Go so
+// that stopping a run never depends on the process doing the run being
+// healthy — and Go can always terminate this one outright.
+//
+// The surface mirrors exactly what backend/sys/input_darwin.go calls, and
+// nothing more. In particular there is no composite "glide to this point"
+// call: the dispatcher checks the kill switch between every step of that
+// animation, and a 300ms movement this side could not interrupt would be the
+// one the comment in dispatch.click warns about — the kill switch fires, the
+// cursor keeps travelling, and the button is still pressed at the end of it.
+// Composites belong here only once the kill switch does.
+//
+// Media keys are deliberately absent. They are NSSystemDefined events rather
+// than keyboard events and are not reachable through the CGEvent
+// constructors, so they remain on the cgo path; an RPC that could only ever
+// answer Unimplemented would advertise a capability that does not exist.
+message TypeRequest { string text = 1; }
+
+message ChordRequest {
+  uint32 keycode = 1;
+  uint64 flags = 2;
+}
+
+message ClickRequest {
+  double x = 1;
+  double y = 2;
+  int32 button = 3;
+  int32 count = 4;
+}
+
+message ScrollRequest {
+  int32 dx = 1;
+  int32 dy = 2;
+}
+
+message CursorPoint {
+  double x = 1;
+  double y = 2;
+}
+
+message AccessibilityRequest { bool prompt = 1; }
+
+message AccessibilityStatus { bool granted = 1; }
+
+service Input {
+  rpc TypeText(TypeRequest) returns (Empty);
+  rpc KeyChord(ChordRequest) returns (Empty);
+  rpc Click(ClickRequest) returns (Empty);
+  rpc Scroll(ScrollRequest) returns (Empty);
+  rpc MoveCursor(CursorPoint) returns (Empty);
+  rpc CursorPosition(Empty) returns (CursorPoint);
+  rpc HasAccessibility(AccessibilityRequest) returns (AccessibilityStatus);
+}
+
 service Health {
   rpc Check(Empty) returns (HealthStatus);
 }
