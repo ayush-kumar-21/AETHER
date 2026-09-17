@@ -1,5 +1,5 @@
-# The repo is two projects: brain/ (Go) and frontend/ (Flutter).
-# Flutter carries its own .gitignore; this covers the Go side and the root.
+# The repo is two projects: backend/ (Go) and frontend/ (SolidJS + Tauri).
+# The frontend carries its own .gitignore; this covers the Go side and the root.
 
 # Go build output. `run.sh build` drops the backend binary here, and the
 # release workflow builds it into brain/dist/.
@@ -29,11 +29,6 @@ junit-*.xml
 .env
 .env.*
 !.env.example
-
-# Bundled fonts are not redistributable; see frontend/fonts/README.md
-frontend/fonts/*.otf
-frontend/fonts/*.ttf
-frontend/fonts/*.ttc
 
 # macOS
 .DS_Store

@@ -1,0 +1,37 @@
+[package]
+name = "aether"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+description = "Allied Empathy & Transcendent Human Elevation Resource"
+publish = false
+
+# Its own workspace, deliberately. `rust/` next door builds the aether-sys
+# sidecar for a fixed toolchain; this one has to build for iOS and Android too,
+# and a shared lockfile between the two would make every mobile target's
+# dependency tree the sidecar's problem.
+[workspace]
+
+# `staticlib` and `cdylib` are what the iOS and Android harnesses link against —
+# on mobile there is no `main`, the platform calls into the library. `rlib` is
+# what `main.rs` uses on desktop.
+[lib]
+name = "aether_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# macos-private-api is what a transparent, shadowless window costs on macOS.
+# It rules the app out of the Mac App Store, which is not a market a desktop
+# automation agent could be shipped to anyway — it needs Accessibility and
+# Screen Recording permissions the sandbox does not grant.
+tauri = { version = "2", features = ["macos-private-api"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[features]
+# Used by `tauri dev`/`tauri build`; keeps devtools out of a release build.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

@@ -96,7 +96,7 @@ UI label or a person's name.
 
 | What you change | Who else is affected |
 |---|---|
-| `msgintent` pattern verbs | `aether-frontend` — `skills.dart` card prefills must still match, and a card whose verb you no longer match renders perfectly and just stops working |
+| `msgintent` pattern verbs | `aether-frontend` — `skills.ts` card prefills must still match, and a card whose verb you no longer match renders perfectly and just stops working |
 | `relevance` scoring | `aether-os` — `shortcuts/` and `syscmd/` both rank through it |
 | `claims.Detect` triggering | `aether-brain` — `conversation.go`'s retrieval gate reads it |
 

@@ -10,7 +10,7 @@ Every path in the repo has exactly one writer.
 
 | Agent | Owns (writes) | Model | Lines |
 |---|---|---|---|
-| `aether-protocol` | `backend/protocol/`, `backend/cmd/` (both `aether/` and `proxy/`), `frontend/lib/backend.dart` | opus | ~1.5k |
+| `aether-protocol` | `backend/protocol/`, `backend/cmd/` (both `aether/` and `proxy/`), `frontend/src/backend.ts`, `frontend/src-tauri/src/backend.rs` | opus | ~1.5k |
 | `aether-brain` | `backend/worker/`, `backend/planner/` | opus | ~3.3k |
 | `aether-language` | `backend/msgintent/`, `safety/`, `claims/`, `relevance/`, `similar/` | opus | ~1.7k |
 | `aether-train` | `python/`, `backend/classifier/` | sonnet | ~1.4k |
@@ -18,7 +18,7 @@ Every path in the repo has exactly one writer.
 | `aether-os` | `backend/sys/` **except** `client.go`, `dispatch/`, `syscmd/`, `skills/`, `shortcuts/` | opus | ~4.8k |
 | `aether-rust` | `rust/`, `proto/`, `backend/sys/client.go` | opus | — |
 | `aether-memory` | `backend/memory/`, `facts/` | sonnet | ~1.4k |
-| `aether-frontend` | all of `frontend/` **except** `lib/backend.dart` | sonnet | ~1.9k |
+| `aether-frontend` | all of `frontend/` **except** `src/backend.ts` and `src-tauri/src/backend.rs` | sonnet | ~1.9k |
 | `aether-release` | `.github/`, `.pre-commit-config.yaml`, `run.sh`, `.air/`, `frontend/analysis_options.yaml` | sonnet | — |
 | `aether-security` | **nothing — read-only** | opus | — |
 | `aether-docs` | `*.md`, `docs/` | sonnet | — |
@@ -33,16 +33,17 @@ Five boundaries are drawn deliberately against intuition:
   discipline, not a pattern-matching one — a different job than the other five
   packages in `aether-language`.
 
-- **`frontend/lib/backend.dart` belongs to `aether-protocol`, not `aether-frontend`.**
-  It is the Dart half of the wire contract. AGENTS.md requires both sides of a
+- **`frontend/src/backend.ts` and `frontend/src-tauri/src/backend.rs` belong to
+  `aether-protocol`, not `aether-frontend`.**
+  They are the frontend half of the wire contract. AGENTS.md requires both sides of a
   protocol change to be reviewed in one pass, so both sides get one owner.
-- **Swift and Dart are one agent, not two.** They are coupled through the
-  `aether/window` method channel exactly as Go and Dart are coupled through the
+- **TypeScript and Rust are one agent, not two.** They are two halves of one
+  application, coupled through the window config exactly as Go and TypeScript are coupled through the
   JSON protocol. Splitting them makes every channel change a race.
 - **`backend/cmd/proxy/` belongs to `aether-protocol`, not `aether-release`.**
   It spawns the backend and relays the JSON-lines stream, which makes it a third
   consumer of the vocabulary in `protocol.go` alongside `cmd/aether/` and
-  `backend.dart`. A command added without it leaves one transport silently
+  `backend.ts`. A command added without it leaves one transport silently
   ignoring what the other two act on. It is also 371 lines of application code,
   and `aether-release` is defined as touching none.
 - **`aether-brain` calls `aether-language`; it does not contain it.** The router
@@ -75,7 +76,7 @@ The split is by **cost of being wrong**, not by difficulty:
 | Model | Agents | Why |
 |---|---|---|
 | opus | `security`, `protocol`, `os`, `rust`, `brain`, `language` | Every failure here is silent. A missed vulnerability, a half-updated wire contract, a bad `CGEvent` path, a divergence between `fold.rs` and Go's `Fold`, a routing regression, a loosened safety gate — none of them fail loudly, so none of them prompt a second look. |
-| sonnet | `models`, `memory`, `frontend`, `release`, `docs`, `train` | Bounded surfaces with fast, loud feedback — `flutter test`, a red CI run, a visibly wrong reply, `aether_train.check` failing. A mistake announces itself. |
+| sonnet | `models`, `memory`, `frontend`, `release`, `docs`, `train` | Bounded surfaces with fast, loud feedback — `npm test`, a red CI run, a visibly wrong reply, `aether_train.check` failing. A mistake announces itself. |
 
 `aether-security` is Opus despite writing nothing at all. It is the one agent
 whose *omissions* are the failure mode, and an omission leaves no diff to
@@ -97,7 +98,7 @@ check the other side in the same pass, or hand it off explicitly.
 | `features.py` / `features.go` | `aether-train` | itself, both halves — one spec implemented twice; a one-bucket disagreement silently mispredicts rather than crashing |
 | `claims.Detect` triggering | `aether-language` | `aether-brain` — `conversation.go`'s retrieval gate reads it |
 | `relevance` scoring | `aether-language` | `aether-os` — `shortcuts/` and `syscmd/` both rank through it |
-| Skill card prefill verbs | `aether-frontend` (`skills.dart`) | `aether-language` (`msgintent.go`), `aether-brain` (`planner.go` regexes) |
+| Skill card prefill verbs | `aether-frontend` (`skills.ts`) | `aether-language` (`msgintent.go`), `aether-brain` (`planner.go` regexes) |
 | `aether/window` channel | `aether-frontend` (both halves) | — self-contained, which is why they are one agent |
 | `fold.rs` / Go's `Fold` | `aether-rust` (`rust/aether-sys/src/fold.rs`, `backend/sys/client.go`) | itself, both halves — one name-folding spec implemented twice, pinned by `fold.json`; regenerate the fixture in the same commit as either side |
 

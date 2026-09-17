@@ -3,7 +3,7 @@
 This repository contains two coupled applications:
 
 - `backend/`: Go 1.26+ backend for planning, automation, memory, protocol, and platform integration.
-- `frontend/`: Flutter macOS desktop UI that launches the backend as a child process and speaks JSON-lines over stdin/stdout.
+- `frontend/`: SolidJS interface in a Tauri 2 shell. The Rust shell launches the backend as a child process and relays JSON-lines over stdin/stdout to the web view; it builds for macOS, Windows, Linux, Android and iOS from one source.
 
 `rust/` is a third tree, coupled to `backend/` rather than standalone: `aether-sys`
 is a small Rust binary the backend spawns as a supervised child process and
@@ -27,8 +27,9 @@ Work from the repo root unless a task is clearly scoped to one side.
 - Preserve the backend/frontend contract. The backend's stdout is reserved for the JSON-lines protocol; logging belongs on stderr.
 - Prefer minimal, surgical changes. Do not restructure backend/frontend boundaries unless the task requires it.
 - Keep platform assumptions explicit. This project is primarily macOS-oriented, especially for automation and windowing behavior.
-- When changing protocol messages or process-launch behavior, review both Go and Dart callers in the same pass.
-- When changing OS integration, inspect `backend/sys/` and the macOS runner code under `frontend/macos/`.
+- When changing protocol messages, review both Go and TypeScript callers in the same pass — `backend/protocol/protocol.go` and `frontend/src/backend.ts` are one contract written twice.
+- When changing process-launch behavior, `resolve()` in `frontend/src-tauri/src/backend.rs` is the other half. It is Rust, not TypeScript: the shell owns the process, the web view owns the vocabulary.
+- When changing OS integration, inspect `backend/sys/`. The frontend no longer has per-platform native code to keep in step.
 
 ## Backend guidance
 
@@ -46,22 +47,26 @@ Useful commands:
 ## Frontend guidance
 
 - The panel is solid and opaque. The liquid-glass system — refraction shader, backdrop capture, `NSVisualEffectView` vibrancy — was removed; do not reintroduce it.
-- Every Material surface must stay transparent even so. The window is larger than the panel by `kShadowMargin` on all sides so the Dart-painted shadow has somewhere to fall, and an opaque `Scaffold` or `canvasColor` turns that margin into a visible rectangle.
-- Treat `frontend/macos/Runner/MainFlutterWindow.swift` as part of the product, not just a wrapper. Windowing and the two window modes live there, driven from Dart over the `aether/window` method channel.
-- If backend launch or discovery changes, update `frontend/lib/backend.dart` carefully.
+- The window is transparent and larger than the panel by `--shadow-margin` on all sides so the CSS drop shadow has somewhere to fall. Anything opaque on `body` or `#root` turns that margin into a visible rectangle.
+- `.panel` is `position: relative` on purpose: both shapes are absolutely positioned inside it, and without it they resolve against the window and render a shadow margin up and to the left of the surface they belong on.
+- Window geometry lives in `frontend/src/window.ts` — the two frames, both springs, show/hide and the theme. There is one implementation for every platform now, not one per platform. Both springs share a single reshape coalescer; do not give either its own.
+- If backend launch or discovery changes, update `resolve()` in `frontend/src-tauri/src/backend.rs`. Note that the shell binary is itself called `aether`, so any candidate path must be checked against the running executable before it is spawned.
+- Prefer a signal and a CSS class to a component. This UI is a handful of signals driving a handful of nodes, and Solid compiles them straight to DOM updates; an abstraction between the two is what makes a measured height stale.
 
 Useful commands:
 
-- `cd frontend && flutter pub get`
-- `cd frontend && flutter analyze`
-- `cd frontend && flutter test`
-- `cd frontend && flutter build macos --debug`
+- `cd frontend && npm install`
+- `cd frontend && npm run check`
+- `cd frontend && npm test`
+- `cd frontend && npm run tauri dev`
+- `cd frontend && npm run tauri build -- --no-bundle`
 
 ## Validation expectations
 
 - For backend-only changes, at minimum run `go build` and relevant tests in `backend/`.
-- For frontend Dart changes, run `flutter analyze` and `flutter test`.
-- For macOS windowing or native integration changes, also run `flutter build macos --debug` because `flutter test` does not compile the Swift runner.
+- For frontend TypeScript changes, run `npm run check` and `npm test`.
+- For changes to the Rust shell, run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and `cargo test`, all with `--manifest-path src-tauri/Cargo.toml`.
+- For changes to the window configuration, the capability set or the icons, also run `npm run tauri build -- --no-bundle`. Those files are read at compile time by `tauri::generate_context!` and nothing else catches a mistake in them.
 
 ## Files worth checking before broad changes
 
@@ -71,10 +76,12 @@ Useful commands:
 - `backend/sys/`
 - `rust/aether-sys/`
 - `proto/aether_sys.proto`
-- `frontend/lib/backend.dart`
-- `frontend/lib/command_bar.dart`
-- `frontend/lib/app_shell.dart`
-- `frontend/macos/Runner/MainFlutterWindow.swift`
+- `frontend/src/backend.ts`
+- `frontend/src/window.ts`
+- `frontend/src/components/CommandBar.tsx`
+- `frontend/src/App.tsx`
+- `frontend/src-tauri/src/backend.rs`
+- `frontend/src-tauri/tauri.conf.json`
 
 ## Subagents
 

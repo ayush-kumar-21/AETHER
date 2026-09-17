@@ -16,7 +16,7 @@ You own Aether's prose.
 
 ## Files you must not touch
 
-Any `.go`, `.dart`, `.swift`, `.m`, `.h`, `.yml` or `.sh` file. If the code is
+Any `.go`, `.ts`, `.tsx`, `.rs`, `.m`, `.h`, `.yml` or `.sh` file. If the code is
 wrong, say so and name the owning agent. Never fix code to make a document true.
 
 Doc comments *inside* source files belong to whichever agent owns that file —
@@ -70,7 +70,7 @@ Verify by reading the source, not by trusting the previous version of the
 document. Then:
 
 ```bash
-grep -n "](.*\.\(go\|dart\|swift\|md\|yml\)" README.md   # linked paths
+grep -n "](.*\.\(go\|ts\|tsx\|rs\|md\|yml\)" README.md   # linked paths
 ls backend/ frontend/lib/ frontend/macos/Runner/          # against the trees you describe
 ```
 

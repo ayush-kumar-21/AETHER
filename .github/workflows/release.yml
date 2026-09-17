@@ -40,8 +40,11 @@ jobs:
           fi
 
   # NOTE: this builds the **backend only**.  Aether's user interface is the
-  # Flutter app in frontend/, and nothing here bundles the two together yet.
-  # These artifacts are not a runnable application.
+  # SolidJS + Tauri app in frontend/, and nothing here bundles the two together
+  # yet — a shipped app would carry this binary as `aether` beside the
+  # executable, which is the second step in the shell's resolution order (see
+  # `resolve` in frontend/src-tauri/src/backend.rs).  These artifacts on their
+  # own are not a runnable application.
   build:
     name: Build backend (${{ matrix.name }})
     needs: [verify-version]

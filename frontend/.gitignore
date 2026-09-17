@@ -1,45 +1,35 @@
-# Miscellaneous
-*.class
-*.log
-*.pyc
-*.swp
-.DS_Store
-.atom/
-.build/
-.buildlog/
-.history
-.svn/
-.swiftpm/
-migrate_working_dir/
+# Node and Vite
+node_modules/
+dist/
+*.local
 
-# IntelliJ related
+# Rust build output for the shell, and the mobile harnesses' own droppings.
+src-tauri/target/
+
+# Generated from tauri.conf.json and the capability files on every build.
+src-tauri/gen/schemas/
+
+# Xcode and Gradle user state. The projects under src-tauri/gen/android and
+# src-tauri/gen/apple are committed — they carry the bundle identifier, the
+# permissions and the signing configuration, which are decisions rather than
+# build output — but everything a build writes back into them is not.
+src-tauri/gen/apple/Externals/
+src-tauri/gen/apple/build/
+src-tauri/gen/apple/*.xcodeproj/xcuserdata/
+src-tauri/gen/apple/*.xcodeproj/project.xcworkspace/xcuserdata/
+src-tauri/gen/android/.tauri/
+src-tauri/gen/android/tauri.settings.gradle
+src-tauri/gen/android/local.properties
+src-tauri/gen/android/.gradle/
+src-tauri/gen/android/build/
+src-tauri/gen/android/app/build/
+src-tauri/gen/android/app/.cxx/
+src-tauri/gen/android/*/build/
+src-tauri/gen/android/.idea/
 *.iml
-*.ipr
-*.iws
-.idea/
 
-# The .vscode folder contains launch configuration and tasks you configure in
-# VS Code which you may wish to be included in version control, so this line
-# is commented out by default.
-#.vscode/
-
-# Flutter/Dart/Pub related
-**/doc/api/
-**/ios/Flutter/.last_build_id
-.dart_tool/
-.flutter-plugins-dependencies
-.pub-cache/
-.pub/
-/build/
-/coverage/
-
-# Symbolication related
-app.*.symbols
-
-# Obfuscation related
-app.*.map.json
-
-# Android Studio will place build artifacts here
-/android/app/debug
-/android/app/profile
-/android/app/release
+# Anthropic Serif is not redistributable; see README.md. The stack falls back
+# to system serifs when it is absent.
+public/fonts/*.otf
+public/fonts/*.ttf
+public/fonts/*.ttc

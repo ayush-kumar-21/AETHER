@@ -1,0 +1,484 @@
+/*
+ * Typography, colour schemes and the spacing scale.
+ *
+ * Two responsibilities:
+ *
+ * - Fonts. Aether is set in *Anthropic Serif*. The face is not installed on
+ *   most machines, so the stack degrades through the closest system serifs
+ *   (Tiempos -> Charter -> Iowan -> Palatino -> Georgia) when it is absent.
+ * - Schemes. One per system appearance, switched by `data-theme` on the root.
+ *   The panel is a solid surface, so every colour is opaque or near it and text
+ *   contrast is a property of the scheme rather than of whatever wallpaper
+ *   happens to be behind the window.
+ *
+ * The Qt build these descend from chose between the schemes by measuring the
+ * luminance of a screenshot of the desktop behind the window. This one follows
+ * the system appearance, which the OS already knows.
+ */
+
+:root {
+  --serif: "Anthropic Serif", "Tiempos Text", Charter, "Iowan Old Style",
+    Palatino, Georgia, "Times New Roman", serif;
+
+  /* Read, not composed — hence six constants rather than a token system. */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+
+  /* Corner radius of the window-filling panel, and of a card inside it. */
+  --radius-panel: 14px;
+  --radius-card: 10px;
+
+  /* Must stay in step with SHADOW_MARGIN in `window.ts`: the window is larger
+     than the panel by this much on every side so the drop shadow below has
+     somewhere to fall. */
+  --shadow-margin: 38px;
+}
+
+/* Warm off-white text on the neutral graphite panel. The default: a window
+   that has not heard back from the platform yet is dark rather than a white
+   flash over someone's work. */
+:root,
+:root[data-theme="dark"] {
+  --ink: #faf9f6;
+  --ink-dim: #b4b7be;
+  --placeholder: #80858f;
+  --hint: #6e737d;
+  --surface: #1e1f22;
+  --card-fill: #2b2d30;
+  --card-hover: #35383c;
+  --card-border: #393b40;
+  --divider: #323438;
+  --accent: #a29bfe;
+  --highlight: #ff7eb6;
+  --success: #40e296;
+  --error: #ff7878;
+
+  --shadow-near: rgba(0, 0, 0, 0.25);
+  --shadow-far: rgba(0, 0, 0, 0.36);
+  --selection: rgba(162, 155, 254, 0.32);
+  --orb-idle: rgba(255, 255, 255, 0.52);
+}
+
+/* Dark text on a near-white panel, warmed a touch toward the highlight. */
+:root[data-theme="light"] {
+  --ink: #14161c;
+  --ink-dim: #5a5f6b;
+  --placeholder: #8a8f9a;
+  --hint: #9aa0ab;
+  --surface: #fcf8fa;
+  --card-fill: #ffffff;
+  --card-hover: #f4eef2;
+  --card-border: #e4dee3;
+  --divider: #eae4e9;
+  --accent: #5844d6;
+  --highlight: #d9457e;
+  --success: #148452;
+  --error: #b82c32;
+
+  --shadow-near: rgba(0, 0, 0, 0.11);
+  --shadow-far: rgba(0, 0, 0, 0.13);
+  --selection: rgba(88, 68, 214, 0.24);
+  --orb-idle: rgba(20, 22, 28, 0.52);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body {
+  /* The window is transparent and the panel paints its own surface, so
+     anything opaque here is a rectangle the drop shadow falls on instead of
+     the desktop. */
+  background: transparent;
+  font-family: var(--serif);
+  color: var(--ink);
+  overflow: hidden;
+  /* The bar is a keyboard surface over someone else's work: selecting its
+     chrome by dragging is never what was meant. The reply block opts back in. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--selection);
+}
+
+/* -- The panel ------------------------------------------------------------- */
+
+.shadow-box {
+  height: 100%;
+  padding: var(--shadow-margin);
+}
+
+.panel {
+  height: 100%;
+  /* The two shapes below are `position: absolute` and have to resolve against
+     *this* box. Without it they resolve against the viewport, which is the
+     window — and the window is bigger than the panel by the shadow margin, so
+     both shapes render a margin's worth up and to the left of the surface they
+     are supposed to be painted on. */
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-panel);
+  /* Two stacked: a tight one that reads as the panel's own edge, and a wide
+     soft one that lifts it off the desktop. A single blur can do one or the
+     other, not both. */
+  box-shadow:
+    0 2px 10px var(--shadow-near),
+    0 10px 44px var(--shadow-far);
+  /* Clipped so anything laid out taller than the window — a reply the height
+     spring has not caught up with yet — is cut at the rim instead of painting
+     over the shadow margin. */
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Both shapes are stacked in the same window and cross-faded. */
+.layer {
+  position: absolute;
+  inset: 0;
+}
+
+/* -- The command bar ------------------------------------------------------- */
+
+.bar {
+  /* Never shrunk to the panel. The window's height lags the panel's, so during
+     the spring the bar is taller than its frame — flex-shrinking it to fit
+     would make the measured height the clamped one, and a reply taller than
+     the current window could then never grow the window enough to show
+     itself. */
+  flex: 0 0 auto;
+  padding: 21px 26px;
+  display: flex;
+  flex-direction: column;
+  /* The window's height lags the panel's: it springs there over ~130ms, and
+     until it arrives the bar is taller than the frame around it. Laid out from
+     the top so the growth appears at the bottom edge, where it is going. */
+  align-items: stretch;
+}
+
+.prompt-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.orb {
+  width: 11px;
+  height: 11px;
+  flex: 0 0 11px;
+  border-radius: 50%;
+  background: radial-gradient(
+    circle at center,
+    var(--orb) 0%,
+    color-mix(in srgb, var(--orb) 55%, transparent) 55%,
+    transparent 100%
+  );
+  position: relative;
+}
+
+/* A tight, solid centre keeps the bead from looking like a smudge. */
+.orb::after {
+  content: "";
+  position: absolute;
+  inset: 32%;
+  border-radius: 50%;
+  background: var(--orb);
+}
+
+.orb.pulsing {
+  animation: orb-breath 1150ms ease-in-out infinite;
+}
+
+@keyframes orb-breath {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .orb.pulsing {
+    animation: none;
+    opacity: 0.8;
+  }
+}
+
+.bar input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  font-family: var(--serif);
+  font-size: 19px;
+  letter-spacing: 0.114px;
+  color: var(--ink);
+  padding: 0;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.bar input:read-only {
+  color: var(--ink-dim);
+  /* Read-only rather than disabled: a disabled field loses focus to the
+     document, and Escape would stop reaching the handler that cancels a
+     running task. */
+  caret-color: transparent;
+}
+
+.bar input::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
+}
+
+.hint {
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  color: var(--hint);
+  white-space: nowrap;
+}
+
+.icon-button {
+  flex: 0 0 auto;
+  width: 26px;
+  height: 26px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--hint);
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.icon-button:hover:not(:disabled) {
+  background: var(--card-hover);
+}
+
+.icon-button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+.icon-button.on {
+  color: var(--accent);
+}
+
+.icon-button.listening {
+  color: var(--highlight);
+}
+
+/* -- The reply block ------------------------------------------------------- */
+
+.reply {
+  margin-top: 17px;
+  border-top: 1px solid var(--divider);
+  padding-top: 15px;
+  font-size: 13.5px;
+  line-height: 1.58;
+  color: var(--ink-dim);
+  /* A reply is there to be quoted out of. */
+  user-select: text;
+  -webkit-user-select: text;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.reply.ink {
+  color: var(--ink);
+}
+.reply.error {
+  color: var(--error);
+}
+.reply.success {
+  color: var(--success);
+}
+.reply.accent {
+  color: var(--accent);
+}
+
+.reply b {
+  font-weight: 600;
+}
+
+.reply i {
+  font-style: italic;
+}
+
+/* -- Progress -------------------------------------------------------------- */
+
+.progress {
+  margin: 15px 0 2px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--divider);
+  overflow: hidden;
+}
+
+.progress > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 160ms ease-out;
+}
+
+/* -- The skills panel ------------------------------------------------------ */
+
+.skills-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: var(--space-md) var(--space-md) var(--space-md) var(--space-lg);
+  border-bottom: 1px solid var(--divider);
+}
+
+.skills-header .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--highlight);
+}
+
+.skills-header .name {
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.skills-header .tagline {
+  font-size: 12.5px;
+  color: var(--hint);
+  flex: 1 1 auto;
+}
+
+.skills-grid {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--space-lg);
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  grid-auto-rows: 146px;
+  gap: var(--space-md);
+}
+
+.card {
+  display: flex;
+  gap: var(--space-md);
+  align-items: flex-start;
+  padding: var(--space-md);
+  text-align: left;
+  font-family: var(--serif);
+  background: var(--card-fill);
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card);
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    border-color 120ms ease;
+}
+
+.card:hover,
+.card:focus-visible {
+  background: var(--card-hover);
+  border-color: var(--highlight);
+  outline: none;
+}
+
+.card .glyph {
+  flex: 0 0 38px;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--space-sm);
+  background: color-mix(in srgb, var(--highlight) 14%, transparent);
+  color: var(--highlight);
+}
+
+.card-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.card .title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.card .description {
+  margin-top: var(--space-xs);
+  font-size: 12.5px;
+  line-height: 1.42;
+  color: var(--ink-dim);
+  /* The card is a fixed height, so an over-long description is clipped rather
+     than allowed to overflow the grid cell — a striped overflow banner is
+     worse than an ellipsis, and the title carries the meaning anyway. */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.card .use {
+  margin-top: var(--space-sm);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.24px;
+  color: var(--hint);
+}
+
+.card:hover .use,
+.card:focus-visible .use {
+  color: var(--highlight);
+}
+
+/* -- Mobile ---------------------------------------------------------------- */
+
+/* There is no window to shrink to the panel on a phone: the web view *is* the
+   screen. The shadow margin becomes a safe-area inset and the panel fills what
+   is left, so the same markup is a floating bar on a desktop and a full-height
+   sheet on a handset. */
+@media (pointer: coarse), (max-width: 560px) {
+  .shadow-box {
+    padding: max(var(--space-md), env(safe-area-inset-top))
+      max(var(--space-md), env(safe-area-inset-right))
+      max(var(--space-md), env(safe-area-inset-bottom))
+      max(var(--space-md), env(safe-area-inset-left));
+  }
+
+  .bar {
+    padding: var(--space-md);
+  }
+
+  .bar input {
+    font-size: 17px;
+  }
+
+  .hint {
+    display: none;
+  }
+
+  .skills-grid {
+    grid-template-columns: 1fr;
+  }
+}

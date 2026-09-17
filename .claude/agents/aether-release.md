@@ -35,7 +35,7 @@ Current gates, both sides:
 | `gofmt -l .` | Go has one canonical layout and no hand-aligned columns to preserve, so formatting is enforced rather than left to the author. Fails the build on any output. |
 | `go vet` | — |
 | build + test matrix (Linux/macOS/Windows) | — |
-| Flutter analyze / test / `build macos --debug` | the build is the only step that compiles the Swift runner |
+| Frontend typecheck / test / `tauri build --no-bundle` | the build is the only step that compiles the shell, and the only one that reads `tauri.conf.json`, the capabilities and the icons |
 | gitleaks + `govulncheck` | `HF_TOKEN` lives in `.env`, which is gitignored — gitleaks is what catches the day someone runs `git add -f` or renames the file |
 | `check-added-large-files` (2048kb) | the compiled backend is a build output and must never be committed |
 
@@ -77,7 +77,7 @@ bash -n run.sh
 
 # The gates themselves, locally
 cd backend && gofmt -l . && go vet ./... && go build ./... && go test ./...
-cd frontend && flutter analyze && flutter test && flutter build macos --debug
+cd frontend && npm run check && npm test && npm run tauri build -- --no-bundle
 pre-commit run --all-files
 ```
 

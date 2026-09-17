@@ -1,7 +1,10 @@
-# Aether
+# AETHER
 
-[![CI](https://github.com/ayush-kumar-21/aether-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush-kumar-21/aether-agent/actions/workflows/ci.yml)
+**A**llied **E**mpathy & **T**ranscendent **H**uman **E**levation **R**esource
+
+[![CI](https://github.com/ayush-kumar-21/AETHER/actions/workflows/ci.yml/badge.svg)](https://github.com/ayush-kumar-21/AETHER/actions/workflows/ci.yml)
 [![Go 1.26+](https://img.shields.io/badge/go-1.26%2B-00ADD8.svg)](https://go.dev/dl/)
+[![Tauri 2](https://img.shields.io/badge/tauri-2-24C8DB.svg)](https://tauri.app)
 
 A cross-platform AI desktop automation agent driven by local models.
 
@@ -214,13 +217,16 @@ Declining either prompt ends the task and nothing runs.
   cross-platform half (command bar, conversation, memory) has no such floor;
   see [Platform support](#platform-support).
 - **Go 1.26+** — the backend
-- **[Flutter](https://docs.flutter.dev/get-started/install/macos)** 3.35+ with
-  macOS desktop enabled — the frontend
+- **[Node 20+](https://nodejs.org)** and **[Rust 1.82+](https://rustup.rs)** —
+  the frontend is a SolidJS interface in a Tauri 2 shell. There is no bundled
+  browser: Tauri renders in the system's own web view, so the app is a few
+  megabytes rather than a hundred.
 - **[Ollama](https://ollama.com)**, running locally, with the three models
   pulled. See [Models and credentials](#models-and-credentials).
 - No credential and no cloud account — the backend has one dependency (a
-  pure-Go SQLite driver) and builds in seconds; the frontend needs Xcode for
-  the macOS toolchain. A GPU is not required but makes the vision loop usable;
+  pure-Go SQLite driver) and builds in seconds; the frontend needs Xcode's
+  command-line tools on macOS, WebView2 on Windows (present since Windows 11),
+  and WebKitGTK on Linux. A GPU is not required but makes the vision loop usable;
   see the latency note below.
 
 ---
@@ -239,14 +245,14 @@ aether-agent/
 │   └── go.mod
 ├── rust/          Rust — aether-sys, the supervised child process that does
 │   └── aether-sys/  app launching, spawned and restarted by backend/sys
-└── frontend/    Flutter — the floating command bar
-    ├── lib/         Dart: command bar, skills panel, backend client
-    └── macos/       Swift: the window shell and its two shapes
+└── frontend/      SolidJS + Tauri — the floating command bar
+    ├── src/         TypeScript: command bar, skills panel, protocol client
+    └── src-tauri/   Rust: the window, and the process that pipes the engine
 ```
 
 ```bash
-git clone https://github.com/ayush-kumar-21/aether-agent.git
-cd aether-agent
+git clone https://github.com/ayush-kumar-21/AETHER.git
+cd AETHER
 
 # Backend: fetch the one dependency and build
 cd backend && go build ./... && cd ..
@@ -259,18 +265,18 @@ cd rust && cargo build && cd ..
 cp .env.example .env
 
 # Frontend
-cd frontend && flutter pub get
+cd frontend && npm install
 ```
 
 ---
 
 ## First run
 
-The interface is a Flutter app; the Go binary is its backend and is started
-for you as a child process.
+The interface is a Tauri app; the Go binary is its engine and is started for
+you as a child process.
 
 ```bash
-cd frontend && flutter run -d macos
+./run.sh              # or: cd frontend && npm run tauri dev
 ```
 
 To drive the backend on its own — useful for reading the protocol or scripting
@@ -326,8 +332,8 @@ Open **System Settings → Privacy & Security** and grant:
 
 Grant these to whichever binary is actually running Aether. The backend does
 the automation but runs as a *child* of the frontend, so macOS attributes its
-requests to the parent: that is `aether_ui.app` under `flutter run`, not your
-terminal and not the Go binary itself. They are separate grants; approving one
+requests to the parent: that is `Aether.app` — or the `aether` shell binary
+under `npm run tauri dev` — not your terminal and not the Go binary itself. They are separate grants; approving one
 does not approve another.
 
 ---
@@ -492,7 +498,10 @@ system.
 
 **The UI is cross-platform; the automation is not, yet.** All three platforms
 build and run the command bar, hold a conversation, and remember what you told
-them — that half is Go, Dart and SQLite with nothing platform-specific in it.
+them — that half is Go, TypeScript and SQLite with nothing platform-specific
+in it. Since the move to Tauri the interface also builds for Android and iOS;
+what runs behind it there is a different question, answered in
+[frontend/README.md](frontend/README.md#desktop-and-mobile).
 
 Everything that touches the desktop is macOS-only today. Element targeting runs
 on Apple's Vision framework, synthetic input on CoreGraphics, and skills on
@@ -504,12 +513,13 @@ returns empty, `Hotkey` errors, `AvailableKeys` advertises nothing, and
 not there. An automation task on Windows or Linux therefore reports a failure;
 it does not silently do nothing.
 
-The native window shells are at parity: `macos/Runner/MainFlutterWindow.swift`,
-`windows/runner/flutter_window.cpp` and `linux/runner/my_application.cc` all
-implement the same `aether/window` method channel, so the bar floats
-borderless and transparent, resizes to its reply, and gets out of the way on
-all three. Under Wayland the compositor places the window itself, so the bar
-lands wherever it decides rather than at the anchor.
+The window is at parity by construction rather than by discipline. The Flutter
+build this replaced implemented it three times — in Swift, C++ and C — against
+one set of method names; Tauri exposes the same geometry to the document, so
+[`frontend/src/window.ts`](frontend/src/window.ts) is the only copy and the bar
+floats borderless and transparent, resizes to its reply, and gets out of the
+way identically on all three. Under Wayland the compositor places the window
+itself, so the bar lands wherever it decides rather than at the anchor.
 
 ---
 
@@ -558,10 +568,18 @@ pre-commit install
 The frontend has its own toolchain, run from `frontend/`:
 
 ```bash
-flutter analyze
-flutter test
-flutter build macos --debug      # the only thing that compiles the Swift
+npm run check                          # tsc --noEmit
+npm test                               # the reply parser
+npm run build                          # the web bundle
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+npm run tauri build -- --no-bundle     # compiles the shell for real
 ```
+
+The last one earns its place: the window configuration, the capability set and
+the bundle identifier are read at compile time by `tauri::generate_context!`,
+so a mistake in any of them is a build error rather than a blank window at
+runtime.
 
 The Go suite needs no display and touches nothing outside the process. The
 three seams that reach outward — the desktop, the messenger and the search
@@ -575,7 +593,8 @@ preserve, so there is nothing to protect from the formatter.
 ### CI
 
 Every push runs gofmt and vet, a build and test matrix (Linux/macOS/Windows),
-the Flutter analyze/test/build, and a security scan (gitleaks +
+the frontend's typecheck/test/build on all three desktop platforms, and a
+security scan (gitleaks +
 `govulncheck`). macOS is a real runner rather than a cross-build, because it is
 the only platform that compiles the cgo layer. No test makes a real inference
 call — the client is pointed at a local server at the transport boundary.

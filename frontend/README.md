@@ -4,72 +4,162 @@ The floating command bar. Aether's engine is the Go module in
 [`../backend/`](../backend); this is its face.
 
 ```bash
-flutter run -d macos
+npm install
+npm run tauri dev
 ```
 
-That is the whole application. The backend is started for you as a child
+That is the whole application. The engine is started for you as a child
 process — you do not run it separately.
+
+## What this is
+
+A [SolidJS](https://www.solidjs.com) interface inside a
+[Tauri 2](https://tauri.app) shell. Tauri gives the interface a native window
+and a native process, and renders it in the system's own web view — WKWebView
+on macOS and iOS, WebView2 on Windows, WebKitGTK on Linux, the system WebView
+on Android. There is no bundled browser: the release binary is a few megabytes
+and the rendering engine is the one the OS already ships and patches.
+
+Solid rather than a virtual-DOM framework because this interface is a handful
+of signals driving a handful of nodes. Solid compiles those signals to direct
+DOM updates with no diffing pass, which matters in exactly one place and
+matters a lot there: the command bar's height is measured from the laid-out
+DOM on every frame of a spring, and a re-render between the measurement and the
+frame would be measuring the wrong thing.
 
 ## Layout
 
 | Path | What it does |
 |---|---|
-| `lib/main.dart` | Entry point. Clears every Material surface so the glass is not painted over. |
-| `lib/command_bar.dart` | The bar itself: orb, input, hint row, reply block, progress. Owns the state machine. |
-| `lib/glass.dart` | The liquid-glass painting — frost, refraction, inner glow, rim, gloss, speculars, grain, shimmer. |
-| `lib/theme.dart` | The two colour schemes and the serif stack. |
-| `lib/reply.dart` | Sets the markdown models leak into replies. The only parser here, and the only tested file. |
-| `lib/backend.dart` | Finds, launches and talks to the Go backend. |
-| `macos/Runner/MainFlutterWindow.swift` | The window: borderless, transparent, floating, and the `NSVisualEffectView` that blurs the desktop. |
+| `src/main.tsx` | Entry point. Mounts the app and pulls in the stylesheet. |
+| `src/App.tsx` | The two shapes and the morph between them. Owns the mode. |
+| `src/components/CommandBar.tsx` | The bar itself: orb, input, hint row, reply block, progress. Owns the state machine. |
+| `src/components/SkillsGrid.tsx` | App mode: a card per capability, browse-only. |
+| `src/components/Icon.tsx` | The nine glyphs the UI needs, as inline paths. |
+| `src/window.ts` | The window: the two frames, the springs, show/hide, theme. |
+| `src/backend.ts` | The protocol vocabulary — what a command is and what an event means. |
+| `src/reply.ts` | Sets the markdown models leak into replies. The only parser here, and the only tested file. |
+| `src/skills.ts` | The capability list, hand-authored against the backend's verbs. |
+| `src/styles.css` | The two colour schemes, the serif stack and the spacing scale. |
+| `src-tauri/src/backend.rs` | Finds, launches and pipes the Go engine. |
+| `src-tauri/src/lib.rs` | The Tauri builder, and the mobile entry point. |
+| `src-tauri/tauri.conf.json` | The window: borderless, transparent, floating. |
 
-## How the glass is built
+## The window
 
-Three layers, outermost first:
+Borderless, fully transparent, and larger than the visible panel by a 38px
+margin on every side so the CSS drop shadow has somewhere to fall. The panel
+itself is an opaque rounded rectangle drawn by the web view.
 
-1. **The window** — borderless and fully transparent, larger than the visible
-   panel by a 38pt margin so the painted drop shadow has somewhere to fall.
-2. **An `NSVisualEffectView`** inset by that margin, clipped to a
-   continuous-corner squircle. This is what blurs the desktop: live, on the
-   GPU, following whatever moves behind it.
-3. **The Flutter view**, transparent, painting the material on top.
+The Flutter build this replaces implemented the window three times over —
+`MainFlutterWindow.swift`, `flutter_window.cpp`, `my_application.cc` — against
+one set of method names, because Dart drove all three and could not tell them
+apart. Tauri exposes the same geometry to the document, so
+[`src/window.ts`](src/window.ts) is the only copy, and it is the same copy on
+every target.
 
-The PySide6 build this replaced could not do step 2 — Qt offers no backdrop
-blur, so it screenshotted the desktop through Quartz once a second and blurred
-the still by hand. That whole subsystem has no counterpart here.
+Two things move the window every frame: the bar's height spring and the mode
+morph. Each reshape is a round trip to the platform that takes several frames
+of its own, so they share one coalescer — a call made while another is in
+flight *replaces* it rather than queueing behind it. Without that, a settling
+spring leaves a tail of reshapes the window is still working through after it
+has visually stopped.
 
-One thing genuinely changed in the port. The Qt edge band *magnified the
-captured backdrop* inside itself, the way the thick edge of a lens does. Those
-pixels live in AppKit now and Flutter cannot sample them, so the band is lit
-rather than bent. See `_paintRefraction` in `lib/glass.dart`.
+Both springs are integrated numerically at 240Hz rather than solved in closed
+form: the analytic solution needs a different branch per damping ratio and has
+to be re-derived every time the target moves mid-flight, which here is the
+common case.
 
-Light and dark follow the system appearance. The Qt build instead measured the
-luminance of the wallpaper behind the window, which there is no captured image
-to do here.
-
-## Talking to the backend
+## Talking to the engine
 
 One JSON object per line, over the child process's stdin and stdout. See
-[`../backend/protocol`](../backend/protocol/protocol.go) for the full vocabulary —
-`submit`, `confirm`, `cancel` and `ping` going down; `ready`, `busy`,
-`progress`, `status_update`, `response`, `confirm_request`, `hide_window`,
-`finished`, `error` and `pong` coming back.
+[`../backend/protocol`](../backend/protocol/protocol.go) for the full
+vocabulary — `submit`, `confirm`, `cancel`, `ping`, `voice_enable` and
+`voice_disable` going down; `ready`, `busy`, `progress`, `status_update`,
+`response`, `confirm_request`, `hide_window`, `finished`, `error`, `pong` and
+`listening` coming back.
 
-`lib/backend.dart` resolves the backend in three steps: a compiled `aether`
-beside this executable (what a packaged `.app` carries), then the repo's
-`backend/` found by walking up from the working directory and run with `go run`,
-then whatever `aether` is on PATH. Set `AETHER_BACKEND_CMD` to point a build at
-a binary of your choosing.
+The seam is split deliberately. `src-tauri/src/backend.rs` owns the process and
+the pipes and knows nothing about what a `submit` is; `src/backend.ts` owns the
+vocabulary. Adding a command to the protocol touches the TypeScript only.
 
-**The backend's stdout is the protocol.** Anything else printed there is a line
+`resolve()` in `backend.rs` finds the engine in five steps, first hit wins:
+
+1. `AETHER_BACKEND_CMD` — a full command line, for pointing a build at a binary
+   of your choosing without rebuilding.
+2. A compiled `aether` beside this executable (what a packaged bundle carries),
+   skipping the executable itself — this shell is *also* called `aether`, and
+   on a case-insensitive filesystem the naive check finds itself and launches a
+   second copy of the UI.
+3. On Android, `libaether.so` in the APK's native library directory.
+4. The repo's `backend/`, found by walking up from the working directory, run
+   with `go run` so a backend edit takes effect without a separate build step.
+5. Whatever `aether` is on `PATH`.
+
+**The engine's stdout is the protocol.** Anything else printed there is a line
 the frontend cannot parse. Its stderr is Aether's log and is forwarded to ours.
 
-## Tests
+## Desktop and mobile
+
+| Target | Interface | Engine |
+|---|---|---|
+| macOS, Windows, Linux | Yes | Yes — spawned as a child process |
+| Android | Yes | Yes, in principle — see below |
+| iOS | Yes | **No** |
+
+The interface is the same everywhere; the engine is not, and the reason is the
+operating system rather than the code.
+
+On **Android**, an app may only execute a file from its native library
+directory. A Go binary cross-compiled for `android/arm64` and shipped under
+`jniLibs/arm64-v8a/libaether.so` is therefore launchable, and step 3 of the
+resolution above looks for exactly that. What it *cannot* do is the automation:
+screen capture and synthetic input need an AccessibilityService and a
+MediaProjection consent flow, neither of which the engine has. Conversation,
+memory and web search would work; driving another app would not.
+
+On **iOS** there is no fork and no exec — an app cannot start another process
+at all, and no entitlement grants it. The engine cannot run on the device, and
+`resolve()` says so in as many words rather than leaving `posix_spawn` to
+report "No such file or directory". The iOS target builds and the interface
+runs; it has nothing behind it.
+
+Neither mobile project is wired to a remote engine, because Aether automates
+the machine it runs on and a phone driving a desktop over a socket is a
+different product with a different threat model.
 
 ```bash
-flutter analyze
-flutter test
-flutter build macos --debug   # the only thing that compiles the Swift
+npm run tauri android dev    # needs ANDROID_HOME and NDK_HOME
+npm run tauri ios dev        # needs Xcode
 ```
 
-`flutter test` never touches `macos/`, so the window shell, the vibrancy and the
-method channel are only checked by an actual build. CI runs all three.
+## Fonts
+
+Aether is set in **Anthropic Serif**, which is not installed on most machines
+and is not redistributable, so it is not committed here. The stack in
+`styles.css` degrades through the closest system serifs when it is absent —
+Tiempos Text → Charter → Iowan Old Style → Palatino → Georgia → Times. Drop the
+`.otf` into `public/fonts/` and add an `@font-face` rule if you have a licence
+for it.
+
+## Checks
+
+```bash
+npm run check                            # tsc --noEmit
+npm test                                 # the reply parser
+npm run build                            # the web bundle
+cargo fmt --manifest-path src-tauri/Cargo.toml --check
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml
+npm run tauri build -- --no-bundle       # compiles the shell for real
+```
+
+CI runs all of these on macOS, Windows and Linux. The last one earns its place:
+the window configuration, the capability set, the icons and the bundle
+identifier are read at compile time by `tauri::generate_context!`, so a mistake
+in any of them is a build error rather than a blank window at runtime.
+
+The reply parser is the only unit-tested module, and deliberately: everything
+else here is painting, which a test cannot judge better than an eye can. The
+parser is the one place a model's output is read as anything other than text,
+so it is the one place worth pinning down.

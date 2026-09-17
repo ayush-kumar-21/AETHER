@@ -287,32 +287,79 @@ jobs:
           exit $stale
 
   frontend:
-    name: Frontend (Flutter)
-    runs-on: macos-latest
+    name: Frontend (SolidJS + Tauri, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: frontend
+    strategy:
+      fail-fast: false
+      # All three desktop targets, because the window geometry, the
+      # transparency and the child-process spawn are the three things most
+      # likely to be right on one platform and wrong on another — and unlike
+      # the Flutter build this replaces, there is now one implementation of
+      # each rather than one per platform, so a regression is a regression
+      # everywhere at once.
+      matrix:
+        os: [macos-latest, ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v7
 
-      - uses: subosito/flutter-action@v2
+      - uses: actions/setup-node@v4
         with:
-          channel: stable
-          cache: true
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: frontend/src-tauri
+
+      # Tauri renders through the system web view. macOS and Windows carry one;
+      # on Linux it is WebKitGTK, plus the GTK and AppIndicator headers the
+      # shell links against.
+      - name: Install Linux webview dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            libgtk-3-dev libsoup-3.0-dev libjavascriptcoregtk-4.1-dev
 
       - name: Install packages
-        run: flutter pub get
+        run: npm ci
 
-      - name: analyze
-        run: flutter analyze
+      - name: Typecheck
+        run: npm run check
 
+      # The reply parser is the only thing in the web half worth a test:
+      # everything else is painting, which a test cannot judge better than an
+      # eye can.
       - name: Run tests
-        run: flutter test
+        run: npm test
 
-      # Catches the Swift half — the window shell, the vibrancy, the method
-      # channel — which `flutter test` never compiles.
-      - name: Build the macOS app
-        run: flutter build macos --debug
+      - name: Build the web bundle
+        run: npm run build
+
+      - name: Format the Rust shell
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Clippy
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Test the Rust shell
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      # Catches everything `npm run build` cannot: the window configuration,
+      # the capability set, the icons and the bundle identifier are all read at
+      # compile time by `tauri::generate_context!`, and a mistake in any of
+      # them is a build error here rather than a blank window at runtime.
+      - name: Build the desktop app
+        run: npm run tauri build -- --no-bundle
 
   security:
     name: Security scan

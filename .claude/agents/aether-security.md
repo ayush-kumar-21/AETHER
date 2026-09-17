@@ -53,7 +53,7 @@ allowlist — check it is actually on every path, not just the one the tests tak
 **The confirmation handshake.** A false "yes" sends an irretrievable message to
 a real person, and the same handshake gates shell commands. Verify no path
 reaches a send or an exec without it, and that the affirmative set in
-`frontend/lib/command_bar.dart` still fails closed on unrecognised input.
+`frontend/src/components/CommandBar.tsx` still fails closed on unrecognised input.
 
 **The safety gate.** `backend/safety/`. It sits ahead of routing, not inside the
 chat path, because on the messaging path an unfiltered message is *delivered*,
