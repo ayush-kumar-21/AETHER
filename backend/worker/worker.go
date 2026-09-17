@@ -121,6 +121,10 @@ type Worker struct {
 	mu      sync.Mutex
 	running bool
 
+	// What this task actually did, and whether it worked. Filed as procedural
+	// memory when the task ends — see episode.go.
+	episode episode
+
 	// The confirmation handshake. The worker blocks on the channel; the
 	// frontend's answer releases it.
 	confirmMu sync.Mutex
@@ -328,7 +332,16 @@ func (w *Worker) AskConfirmation(summary string) bool {
 // spawn, not through synchronization on the field itself. Never call this
 // after the worker is live.
 func (w *Worker) SetEmit(fn Emit) {
-	w.emit = fn
+	// Wrapped so the episode learns of a failure by *watching*, rather than by
+	// every path that can end a task badly remembering to report itself. The
+	// panic handler in run is one of those paths, and it is precisely the one
+	// that would be forgotten.
+	w.emit = func(e protocol.Event) {
+		if e.Event == protocol.EventError {
+			w.episode.wentWrong()
+		}
+		fn(e)
+	}
 }
 
 // run is the task's whole lifetime.
@@ -342,6 +355,9 @@ func (w *Worker) run(task string) {
 			log.Printf("[aether] task failed unexpectedly: %v", r)
 			w.emit(protocol.Errorf("Something went wrong: %v", r))
 		}
+		// After the recover above, so a task that ended in a panic is filed as
+		// the failure it was; before Finished, which is the last thing out.
+		w.learn()
 		w.mu.Lock()
 		w.running = false
 		w.mu.Unlock()
@@ -350,6 +366,7 @@ func (w *Worker) run(task string) {
 	}()
 
 	log.Printf("[aether] starting task: %s", task)
+	w.episode.begin(task)
 	w.dispatch.Kill().Clear()
 	w.emit(protocol.Status("Thinking …"))
 

@@ -1,9 +1,16 @@
 ---
 name: aether-memory
-description: Use for the two SQLite stores and what goes in them — durable facts about the user, the rolling conversation log, fact extraction and deletion, recall, and the token budget on replayed context. Data-loss and privacy stakes are real here. Safe to run in parallel with every other agent.
+description: Use for the SQLite stores and what goes in them — durable facts about the user, the rolling conversation log, fact extraction and deletion, recall, and the token budget on replayed context. Data-loss and privacy stakes are real here. Safe to run in parallel with every other agent.
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: sonnet
 ---
+
+There are three stores now, not two: facts (what the user said), turns (the
+conversation), and **processes** (what Aether worked out how to do). The third
+is written by the worker from what actually happened, survives `Clear` by
+construction, and never deletes — a way that stops working is outscored, not
+removed. See `backend/memory/process.go` and
+`docs/superpowers/specs/2026-09-18-procedural-memory-design.md`.
 
 You own what Aether remembers about its user.
 

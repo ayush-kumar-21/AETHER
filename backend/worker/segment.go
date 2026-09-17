@@ -132,6 +132,25 @@ func (w *Worker) routeSegment(task string) {
 		return
 	}
 
+	// Has this been done before, and did it work?
+	//
+	// Ahead of the classifier on purpose. The classifier is a general model of
+	// what a sentence looks like; this is evidence about what *this* request
+	// actually is, on this machine. A phrasing Aether has carried out twice
+	// successfully is something it does, whatever the general model thinks a
+	// sentence of that shape usually is — and the classifier's failure mode
+	// here is to answer a request to do something with a sentence about doing
+	// it, which is the most annoying way to be wrong.
+	//
+	// Gated on the same bar as replay itself, so this only ever fires for a
+	// process with a demonstrated record. One lucky run is not evidence.
+	if w.knowsHowTo(task) {
+		log.Print("[aether] task routed to AUTOMATION by what Aether has learned")
+		w.addTurn("user", task)
+		w.runAutomation(task)
+		return
+	}
+
 	// Classify: conversation or automation? One trained model, in process.
 	//
 	// This was a live call to the 3B chat model behind a regex pre-filter.

@@ -1,6 +1,7 @@
 package worker
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"strings"
@@ -78,6 +79,16 @@ func (w *Worker) runAutomation(task string) {
 		goal = task
 	}
 
+	// Phase 1.5: a way that worked before.
+	//
+	// Placed here deliberately — after the deterministic planner, which is free
+	// and exact, and before decomposition and the vision loop, which are several
+	// model calls and a screenshot per step. This is the phase that makes asking
+	// twice cheaper than asking once.
+	if goal != "" && w.replayLearned(goal) {
+		return
+	}
+
 	// Phase 2: break what is left into pieces that are each one action, then
 	// plan and run each piece.
 	//
@@ -97,6 +108,67 @@ func (w *Worker) runAutomation(task string) {
 			w.runInteractionLoop(rest)
 		}
 	}
+}
+
+// How well a remembered process has to have worked before it is replayed
+// instead of re-derived.
+//
+// 0.6 with at least two runs behind it means two clean successes, or three
+// successes against one failure. Below that Aether still *knows* the process —
+// it is on disk and RecallProcess will still offer it — it just will not act on
+// it unprompted. The asymmetry is on purpose: being slow is an annoyance and
+// doing the wrong thing to someone's desktop is not.
+const (
+	processTrust   = 0.6
+	processMinRuns = 2
+)
+
+// knowsHowTo reports whether there is a proven way of carrying out this
+// request — the routing half of the same question replayLearned asks.
+func (w *Worker) knowsHowTo(task string) bool {
+	if w.memory == nil {
+		return false
+	}
+	p, found := w.memory.RecallProcess(task)
+	return found && p.Attempts() >= processMinRuns && p.Confidence() >= processTrust
+}
+
+// replayLearned carries out a task the way it worked last time, if there is a
+// way it worked last time.
+//
+// Returns false when there is nothing trustworthy to replay, or when the replay
+// failed — in which case the caller falls through to planning it from scratch,
+// and the failure has already been recorded against the variant that failed. A
+// recipe an app update broke therefore costs one wasted attempt, once, and then
+// stops being chosen.
+func (w *Worker) replayLearned(goal string) bool {
+	if w.memory == nil {
+		return false
+	}
+	p, found := w.memory.RecallProcess(goal)
+	if !found || p.Attempts() < processMinRuns || p.Confidence() < processTrust {
+		return false
+	}
+	var actions []dispatch.Action
+	if err := json.Unmarshal([]byte(p.Steps), &actions); err != nil || len(actions) == 0 {
+		return false
+	}
+
+	log.Printf("[aether] replaying learned process for %q (%d/%d runs, confidence %.2f)",
+		p.Task, p.Successes, p.Attempts(), p.Confidence())
+	w.emit(protocol.Status("Doing this the way that worked last time …"))
+
+	ok, extra := w.executeSteps(actions, " (remembered)")
+	if !ok {
+		// Not an error the user needs to see: the ordinary path is about to run
+		// and will do the task properly. The failure is already on the episode,
+		// so the variant loses confidence either way.
+		log.Printf("[aether] the remembered way did not work; planning it afresh")
+		return false
+	}
+	w.emit(protocol.Response(w.withNotice(goal,
+		completionMessage(len(actions), "", extra), extra)))
+	return true
 }
 
 // isAtomic is the trained atomicity test, held as a variable for the same
@@ -483,6 +555,10 @@ func (w *Worker) executeSteps(actions []dispatch.Action, label string) (ok bool,
 		reasoning := action.Str("reasoning")
 		w.emit(protocol.Status(fmt.Sprintf("Step %d/%d%s: %s", i+1, total, label, reasoning)))
 		log.Printf("[aether] step %d/%d%s: [%s] %s", i+1, total, label, kind, reasoning)
+		// Recorded before the call rather than after it: a step that hangs or
+		// panics still happened to the desktop, and a process that omits it
+		// would be replayed against a machine in a state it never saw.
+		w.episode.did(action)
 
 		var result string
 		if kind == "shell" {

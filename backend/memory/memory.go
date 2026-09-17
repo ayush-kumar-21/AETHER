@@ -227,6 +227,12 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	// Procedural memory lives in its own file and its own table — see
+	// process.go for why it is neither a fact nor a turn.
+	if _, err := db.Exec(processSchema); err != nil {
+		db.Close()
+		return nil, err
+	}
 
 	log.Printf("[aether] memory store ready at %s", path)
 	// The default treats every note as personal, which is the conservative

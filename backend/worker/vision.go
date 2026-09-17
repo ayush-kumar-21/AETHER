@@ -428,6 +428,14 @@ func (w *Worker) perform(action dispatch.Action, elements []sys.UIElement,
 	kind := action.Kind()
 	reasoning := action.Str("reasoning")
 
+	// Everything the loop actually does goes into the episode, except the
+	// bookkeeping verbs. "done" and "wait" describe the loop's own state rather
+	// than a change to the desktop, and replaying them next time would teach
+	// Aether to pause and then announce success without having done anything.
+	if kind != "done" && kind != "wait" {
+		w.episode.did(action)
+	}
+
 	switch kind {
 	case "done":
 		summary := action.Str("text")
