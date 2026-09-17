@@ -38,15 +38,41 @@ const CHANNEL = "aether://event";
 /// without a five-second Rust build — so the calls are no-ops instead.
 const embedded = "__TAURI_INTERNALS__" in window;
 
+/// What the shell says about the engine on this device.
+interface Started {
+  local: boolean;
+  detail: string | null;
+  /// True where having no local engine is normal — a phone. The difference
+  /// between a note and a red orb.
+  expected: boolean;
+}
+
 /// Subscribe, then start. In that order, and it matters: `ready` is emitted the
 /// moment the engine comes up, and a listener attached afterwards misses it —
 /// which is exactly the event that says whether the models are reachable.
+///
+/// A device with no local engine is not necessarily broken: on a phone it is
+/// the normal state, and the answer is to pair with a desktop. That case is
+/// reported as narration rather than as a failure, so the orb stays calm and
+/// the bar says where to go.
 export async function connect(
   onEvent: (event: AetherEvent) => void,
 ): Promise<UnlistenFn> {
   if (!embedded) return () => {};
   const unlisten = await listen<AetherEvent>(CHANNEL, (e) => onEvent(e.payload));
-  await invoke("start");
+  const started = await invoke<Started>("start");
+  if (!started.local) {
+    onEvent(
+      started.expected
+        ? {
+            event: "status_update",
+            text:
+              "No engine on this device — open Devices and pair with a desktop " +
+              "running Aether. What you type here will run there.",
+          }
+        : { event: "error", text: started.detail ?? "The engine did not start." },
+    );
+  }
   return unlisten;
 }
 

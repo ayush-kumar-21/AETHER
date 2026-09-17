@@ -1,6 +1,6 @@
 # Remote access — design
 
-**Status:** in progress, 2026-09-18
+**Status:** host, client and pairing UI built, 2026-09-18
 **Scope:** letting the mobile app drive the desktop engine from anywhere, with
 no VPN and no account.
 
@@ -122,9 +122,13 @@ outward action, but a paired phone answers those confirmations too.
 
 Mitigations, because "inherent" is not the same as "invisible":
 
-- the desktop shows a persistent indicator whenever a remote session is live
-- every remote-submitted task is logged with the peer key that sent it
-- the allowlist is inspectable and each entry individually revocable
+- every remote-submitted task is logged with the peer key that sent it — built
+- the allowlist is inspectable in the Devices tab and each entry individually
+  revocable, and revoking cuts the session that key is holding open right then
+  rather than only the next one — built
+- a persistent on-screen indicator while a remote session is live — **not built
+  yet**. Until it is, a live session is visible in the log and in the Devices
+  tab, but not at a glance.
 
 ### A stolen phone
 
@@ -138,23 +142,38 @@ access is not what lost it.
 
 ## Frontend seam
 
-`src/backend.ts` becomes a `Transport` with implementations chosen at runtime:
+The seam ended up in Rust, not TypeScript — see *Where the routing lives*
+below. `src/backend.ts` was already the right shape: `connect(onEvent)` and
+`send(command)`, with `CommandBar.tsx` unable to tell where an `AetherEvent`
+came from. A `Transport` interface in front of that would have been scaffolding
+with one implementation.
 
-| Transport | Where | Status |
+| Engine | Where | Status |
 |---|---|---|
-| `ipc` | desktop — Tauri commands and events over the existing pipe | shipped |
-| `remote` | mobile — iroh to a paired desktop | this design |
-| `local` | mobile — Go compiled `-buildmode=c-archive`, in-process | door left open |
+| local child process | desktop | shipped |
+| paired desktop over iroh | mobile, or any device driving another | shipped |
+| Go `-buildmode=c-archive`, in-process | mobile, later | door left open |
 
-`CommandBar.tsx` does not change and must not learn which is in use: it already
-cannot tell where an `AetherEvent` came from, and that is the property that
-makes the third row cheap when it arrives.
+All three answer the same two calls. Nothing in the interface changes to add
+the third.
 
 ## Build order
 
-1. Transport seam plus the iroh link, proved by an integration test that pairs
-   two endpoints in one process and round-trips a command and an event.
-2. Pairing UI — QR on the desktop, camera on the phone — and the allowlist
-   store.
-3. The remote-session indicator and the audit log.
+1. ~~The iroh link, proved by an integration test that pairs two endpoints in
+   one process and round-trips a command and an event.~~ Done.
+2. ~~Pairing UI and the allowlist store.~~ Done — QR and payload on the
+   desktop, paste-to-pair on the phone. Camera scanning is still to come; the
+   payload is shown as text precisely so a camera is not on the critical path.
+3. ~~The audit log.~~ Done — every remote command is logged with its peer key.
+   A persistent on-screen indicator of a live remote session is still to come.
 4. Later: the `local` transport and on-device inference. Out of scope here.
+
+## Where the routing lives
+
+`send` in `lib.rs`, and nowhere else. The shell is what knows there are two
+possible answers to "who runs this command" — the child process it spawned, or
+the desktop it is paired to. `backend.ts` asks the same question either way and
+is never told which one answered.
+
+That is the property that makes a third engine — Go linked in-process on
+mobile — a change to one function rather than a change to the interface.

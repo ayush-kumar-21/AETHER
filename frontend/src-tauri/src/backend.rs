@@ -76,24 +76,58 @@ fn emit_error(app: &AppHandle, text: String) {
     let _ = app.emit(EVENT, serde_json::json!({ "event": "error", "text": text }));
 }
 
+/// Report a failure to everyone watching — this window *and* any paired device.
+///
+/// A phone whose command the engine could not take has to hear about it;
+/// silence there looks like an agent thinking, forever.
+pub fn report_error(app: &AppHandle, state: &Backend, text: String) {
+    let line = serde_json::json!({ "event": "error", "text": text }).to_string();
+    emit_error(app, text);
+    let _ = state.events.send(line);
+}
+
+/// What happened when the UI asked for an engine.
+///
+/// Reported rather than thrown. "There is no local engine" is a failure on a
+/// desktop and the ordinary state of affairs on a phone, and the difference is
+/// something the interface can explain far better than an error banner can.
+#[derive(serde::Serialize)]
+pub struct Started {
+    /// Whether an engine is now running as a child of this process.
+    pub local: bool,
+    /// Why not, when it is not.
+    pub detail: Option<String>,
+    /// Whether having no local engine is the ordinary state here.
+    ///
+    /// True on mobile, where the platform forbids or restricts spawning and the
+    /// answer is to pair with a desktop. False on a desktop, where it means
+    /// something is wrong. The interface needs the difference: one is a note,
+    /// the other is a red orb.
+    pub expected: bool,
+}
+
 /// Locate and launch the backend.
 ///
 /// Resolution order, first hit wins — see [`resolve`].
-///
-/// Returns `Ok(())` even when the backend could not be started: the failure has
-/// already been reported as an `error` event by then, and turning it into a
-/// command rejection as well would surface it twice.
 #[tauri::command]
-pub fn start(app: AppHandle, state: State<'_, Backend>) -> Result<(), String> {
+pub fn start(app: AppHandle, state: State<'_, Backend>) -> Started {
     if state.stdin.lock().unwrap().is_some() {
-        return Ok(()); // Already running. A remount must not spawn a second engine.
+        // Already running. A remount must not spawn a second engine.
+        return Started {
+            local: true,
+            detail: None,
+            expected: false,
+        };
     }
 
     let (program, args, cwd) = match resolve() {
         Ok(cmd) => cmd,
         Err(why) => {
-            emit_error(&app, why);
-            return Ok(());
+            return Started {
+                local: false,
+                detail: Some(why),
+                expected: cfg!(mobile),
+            }
         }
     };
 
@@ -114,11 +148,13 @@ pub fn start(app: AppHandle, state: State<'_, Backend>) -> Result<(), String> {
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(e) => {
-            emit_error(
-                &app,
-                format!("Could not start the Aether backend ({program}): {e}"),
-            );
-            return Ok(());
+            return Started {
+                local: false,
+                detail: Some(format!(
+                    "Could not start the Aether engine ({program}): {e}"
+                )),
+                expected: cfg!(mobile),
+            }
         }
     };
 
@@ -170,18 +206,11 @@ pub fn start(app: AppHandle, state: State<'_, Backend>) -> Result<(), String> {
         }
     });
 
-    Ok(())
-}
-
-/// Write one command as a protocol line.
-///
-/// The shape is not inspected: `src/backend.ts` builds it and
-/// `backend/protocol` reads it, and a Rust-side struct in between would be a
-/// third place to edit every time the vocabulary grows.
-#[tauri::command]
-pub fn send(state: State<'_, Backend>, command: serde_json::Value) -> Result<(), String> {
-    let line = serde_json::to_string(&command).map_err(|e| e.to_string())?;
-    submit_line(&state, &line)
+    Started {
+        local: true,
+        detail: None,
+        expected: false,
+    }
 }
 
 /// Write one already-encoded protocol line to the engine's stdin.

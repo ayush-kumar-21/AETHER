@@ -13,7 +13,7 @@ import { Show, createSignal, onMount } from "solid-js";
 import type { JSX } from "solid-js";
 
 import { CommandBar } from "./components/CommandBar";
-import { SkillsGrid } from "./components/SkillsGrid";
+import { AppPanel } from "./components/AppPanel";
 import type { Skill } from "./skills";
 import {
   MORPH_SPRING,
@@ -122,7 +122,7 @@ export function App(): JSX.Element {
               "pointer-events": goingToApp() ? "auto" : "none",
             }}
           >
-            <SkillsGrid onPick={pick} onClose={() => switchTo("floating")} />
+            <AppPanel onPick={pick} onClose={() => switchTo("floating")} />
           </div>
         </Show>
       </div>

@@ -19,6 +19,7 @@
 mod backend;
 mod remote;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use iroh::endpoint::presets;
@@ -37,7 +38,15 @@ struct Remote {
     /// and silently unpair every device that had ever scanned a code.
     secret: iroh::SecretKey,
     auth: Arc<remote::Auth>,
+    /// The listening endpoint, when hosting. Desktop's side.
     endpoint: Mutex<Option<Endpoint>>,
+    /// Held while `remote_enable` is binding, so a double tap on the switch
+    /// does not leave a second endpoint bound and unreachable.
+    binding: AtomicBool,
+    /// The dialling endpoint and the live link, when driving someone else's
+    /// engine. The phone's side.
+    client: Mutex<Option<Endpoint>>,
+    link: Mutex<Option<remote::Link>>,
 }
 
 impl Remote {
@@ -46,8 +55,27 @@ impl Remote {
             secret: store.secret_key(),
             auth: Arc::new(remote::Auth::restored(store)),
             endpoint: Mutex::new(None),
+            binding: AtomicBool::new(false),
+            client: Mutex::new(None),
+            link: Mutex::new(None),
         }
     }
+}
+
+/// Hand one command to whichever engine is driving this window.
+///
+/// The routing lives here rather than in `backend.rs` because the shell is what
+/// knows there are two possible answers: the child process it spawned, or the
+/// desktop it is paired to. `backend.ts` asks the same question either way and
+/// is never told which one answered — which is the property that makes a third
+/// engine, linked in-process on mobile, a change to this function alone.
+#[tauri::command]
+fn send(app: AppHandle, command: serde_json::Value) -> Result<(), String> {
+    let line = serde_json::to_string(&command).map_err(|e| e.to_string())?;
+    if let Some(link) = app.state::<Remote>().link.lock().unwrap().as_ref() {
+        return link.send(&line);
+    }
+    backend::submit_line(&app.state::<backend::Backend>(), &line)
 }
 
 /// What the settings UI needs to draw the remote-access panel.
@@ -58,16 +86,35 @@ struct RemoteStatus {
     /// knowing it lets you *try*, not connect.
     endpoint_id: Option<String>,
     paired: Vec<String>,
+    /// The desktop this device is currently driving, if it is driving one.
+    linked_to: Option<String>,
 }
 
 #[tauri::command]
 fn remote_status(app: AppHandle) -> RemoteStatus {
     let state = app.state::<Remote>();
-    let endpoint = state.endpoint.lock().unwrap();
+    // Each lock read into a local before the struct is built: holding two guards
+    // across a struct literal is how this borrowed the state for longer than the
+    // command owned it.
+    let (enabled, endpoint_id) = {
+        let endpoint = state.endpoint.lock().unwrap();
+        (
+            endpoint.is_some(),
+            endpoint.as_ref().map(|e| e.id().to_string()),
+        )
+    };
+    let linked_to = state
+        .link
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|l| l.host().to_string());
+    let paired = state.auth.paired().iter().map(|k| k.to_string()).collect();
     RemoteStatus {
-        enabled: endpoint.is_some(),
-        endpoint_id: endpoint.as_ref().map(|e| e.id().to_string()),
-        paired: state.auth.paired().iter().map(|k| k.to_string()).collect(),
+        enabled,
+        endpoint_id,
+        paired,
+        linked_to,
     }
 }
 
@@ -82,7 +129,18 @@ async fn remote_enable(app: AppHandle) -> Result<String, String> {
     if let Some(id) = remote_status(app.clone()).endpoint_id {
         return Ok(id); // Already listening. Enabling twice is not two endpoints.
     }
+    // Binding is async, so the check above cannot be held across it under a
+    // plain lock. This flag is the guard instead: two taps on the switch race
+    // to set it and only one proceeds.
+    if app.state::<Remote>().binding.swap(true, Ordering::SeqCst) {
+        return Err("remote access is already starting".into());
+    }
+    let result = bind_and_serve(&app).await;
+    app.state::<Remote>().binding.store(false, Ordering::SeqCst);
+    result
+}
 
+async fn bind_and_serve(app: &AppHandle) -> Result<String, String> {
     let endpoint = Endpoint::builder(presets::N0)
         .secret_key(app.state::<Remote>().secret.clone())
         .alpns(vec![remote::ALPN.to_vec()])
@@ -98,7 +156,13 @@ async fn remote_enable(app: AppHandle) -> Result<String, String> {
     let submit = move |line: &str| {
         let engine = handle.state::<backend::Backend>();
         if let Err(e) = backend::submit_line(&engine, line) {
-            eprintln!("[aether] remote command rejected: {e}");
+            // Told, not just logged. A phone whose command went nowhere would
+            // otherwise watch an agent think forever.
+            backend::report_error(
+                &handle,
+                &engine,
+                format!("That did not reach the engine on your desktop: {e}"),
+            );
         }
     };
 
@@ -135,12 +199,92 @@ fn remote_pair(app: AppHandle) -> Result<String, String> {
         .endpoint_id
         .ok_or("turn remote access on before pairing a device")?;
     let token = app.state::<Remote>().auth.mint();
-    serde_json::to_string(&serde_json::json!({
+    let payload = serde_json::json!({
         "v": 1,
         "endpoint_id": endpoint_id,
         "pair": token,
-    }))
-    .map_err(|e| e.to_string())
+    })
+    .to_string();
+
+    // The payload goes back as well as the picture: a QR is the fast path, but
+    // a code you can read out over the phone is the one that works when a
+    // camera will not focus.
+    let svg = qrcode::QrCode::new(payload.as_bytes())
+        .map_err(|e| format!("could not build the pairing code: {e}"))?
+        .render::<qrcode::render::svg::Color>()
+        .quiet_zone(true)
+        .min_dimensions(240, 240)
+        .build();
+    // The renderer prefixes an XML declaration, which is a document-level thing
+    // and is not legal inside `innerHTML`. Browsers mostly swallow it as a bogus
+    // comment; "mostly" across four web views is not a bet worth taking for the
+    // sake of keeping one line.
+    let svg = svg
+        .strip_prefix(r#"<?xml version="1.0" standalone="yes"?>"#)
+        .unwrap_or(&svg)
+        .to_string();
+
+    serde_json::to_string(&serde_json::json!({ "payload": payload, "svg": svg }))
+        .map_err(|e| e.to_string())
+}
+
+/// Dial a desktop and drive its engine from here. The phone's side of pairing.
+///
+/// `pair` is the one-time token, present only the first time this device
+/// connects to that desktop.
+#[tauri::command]
+async fn remote_connect(
+    app: AppHandle,
+    endpoint_id: String,
+    pair: Option<String>,
+) -> Result<String, String> {
+    let host: EndpointId = endpoint_id
+        .trim()
+        .parse()
+        .map_err(|_| "that is not a desktop key".to_string())?;
+
+    // One dialling endpoint for the life of the app: its key is *this device's*
+    // identity, and a new one per attempt would mean re-pairing every time.
+    let existing = app.state::<Remote>().client.lock().unwrap().clone();
+    let client = match existing {
+        Some(endpoint) => endpoint,
+        None => {
+            let endpoint = Endpoint::builder(presets::N0)
+                .secret_key(app.state::<Remote>().secret.clone())
+                .bind()
+                .await
+                .map_err(|e| format!("could not start networking: {e}"))?;
+            *app.state::<Remote>().client.lock().unwrap() = Some(endpoint.clone());
+            endpoint
+        }
+    };
+
+    let handle = app.clone();
+    let link = remote::connect(&client, host, pair, move |line| {
+        // Straight onto the same channel the local engine's lines arrive on.
+        // `backend.ts` cannot tell the difference and must not need to.
+        match serde_json::from_str::<serde_json::Value>(&line) {
+            Ok(value) if value.is_object() => {
+                let _ = tauri::Emitter::emit(&handle, backend::EVENT, value);
+            }
+            _ => eprintln!("[aether] unparseable line from the desktop: {line}"),
+        }
+    })
+    .await?;
+
+    let host = link.host().to_string();
+    *app.state::<Remote>().link.lock().unwrap() = Some(link);
+    eprintln!("[aether] linked to desktop {host}");
+    Ok(host)
+}
+
+/// Drop the link, and go back to whatever local engine there is.
+#[tauri::command]
+fn remote_disconnect(app: AppHandle) {
+    if let Some(link) = app.state::<Remote>().link.lock().unwrap().take() {
+        link.close();
+        eprintln!("[aether] unlinked");
+    }
 }
 
 /// Drop any outstanding code, so one no longer on screen is no longer live.
@@ -181,13 +325,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             backend::start,
-            backend::send,
+            send,
             remote_status,
             remote_enable,
             remote_disable,
             remote_pair,
             remote_cancel_pairing,
             remote_revoke,
+            remote_connect,
+            remote_disconnect,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Aether")

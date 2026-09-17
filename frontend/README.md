@@ -40,6 +40,9 @@ frame would be measuring the wrong thing.
 | `src/backend.ts` | The protocol vocabulary — what a command is and what an event means. |
 | `src/reply.ts` | Sets the markdown models leak into replies. The only parser here, and the only tested file. |
 | `src/skills.ts` | The capability list, hand-authored against the backend's verbs. |
+| `src/remote.ts` | Remote access, from the interface's side. |
+| `src/components/AppPanel.tsx` | App mode's chrome: the header and its two tabs. |
+| `src/components/RemotePanel.tsx` | Pairing: the switch, the QR, the paired devices. |
 | `src/styles.css` | The two colour schemes, the serif stack and the spacing scale. |
 | `src-tauri/src/backend.rs` | Finds, launches and pipes the Go engine. |
 | `src-tauri/src/remote.rs` | The paired-device link: pairing, the allowlist, and the relay. |
@@ -137,9 +140,12 @@ see `src-tauri/src/remote.rs` and
 [the design note](../docs/superpowers/specs/2026-09-18-remote-access-design.md).
 The link is iroh: QUIC dialled by public key, hole-punched where the network
 allows and relayed where it does not, so it works on cellular with no VPN and
-no port forwarding. Pairing is a QR code the desktop shows and the phone scans;
-after that the phone's key alone authorises it, and the desktop can revoke it.
-Remote access is off until it is turned on, every time.
+no port forwarding. Pairing lives in app mode's **Devices** tab: the desktop shows a QR and the
+same payload as text, the phone scans or pastes it, and from then on the
+phone's key alone authorises it. The desktop lists every paired device and can
+revoke any of them, which cuts the session that device is holding open right
+then rather than only the next one. Remote access is off until it is turned on,
+every time.
 
 ```bash
 npm run tauri android dev    # needs ANDROID_HOME and NDK_HOME

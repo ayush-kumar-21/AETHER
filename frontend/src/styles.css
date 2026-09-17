@@ -482,3 +482,259 @@ body {
     grid-template-columns: 1fr;
   }
 }
+
+/* -- Tabs in the panel header ---------------------------------------------- */
+
+.tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--space-sm);
+  background: var(--card-fill);
+  border: 1px solid var(--card-border);
+}
+
+.tabs button {
+  border: none;
+  background: transparent;
+  font-family: var(--serif);
+  font-size: 12.5px;
+  color: var(--ink-dim);
+  padding: 3px 12px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition:
+    background 120ms ease,
+    color 120ms ease;
+}
+
+.tabs button:hover {
+  color: var(--ink);
+}
+
+.tabs button.on {
+  background: var(--card-hover);
+  color: var(--ink);
+}
+
+/* -- The devices view ------------------------------------------------------ */
+
+.remote {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--space-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-lg);
+  /* Keys and pairing lines are meant to be copied out. */
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.remote-section {
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-card);
+  background: var(--card-fill);
+  padding: var(--space-md);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.remote-section header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.remote-section h3 {
+  margin: 0;
+  flex: 1 1 auto;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.remote-section h4 {
+  margin: var(--space-sm) 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--hint);
+}
+
+.remote-note {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--ink-dim);
+}
+
+.remote-note.footnote {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  color: var(--hint);
+  font-size: 12px;
+}
+
+.remote-note.footnote svg {
+  flex: 0 0 auto;
+  margin-top: 2px;
+}
+
+.remote-error {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--error);
+}
+
+.remote code {
+  font-family: var(--serif);
+  font-style: italic;
+  color: var(--ink);
+}
+
+/* The switch. A checkbox would be smaller markup and much worse: this has to
+   read as "reachable from the internet, or not" at a glance. */
+.switch {
+  flex: 0 0 auto;
+  width: 38px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 11px;
+  border: 1px solid var(--card-border);
+  background: var(--divider);
+  cursor: pointer;
+  transition: background 140ms ease;
+}
+
+.switch .knob {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--placeholder);
+  transition:
+    transform 140ms ease,
+    background 140ms ease;
+}
+
+.switch.on {
+  background: color-mix(in srgb, var(--success) 34%, transparent);
+  border-color: var(--success);
+}
+
+.switch.on .knob {
+  transform: translateX(16px);
+  background: var(--success);
+}
+
+.switch:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.remote-action {
+  align-self: flex-start;
+  font-family: var(--serif);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  background: var(--card-hover);
+  border: 1px solid var(--card-border);
+  border-radius: 7px;
+  padding: 5px 14px;
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    color 120ms ease;
+}
+
+.remote-action:hover:not(:disabled) {
+  border-color: var(--highlight);
+}
+
+.remote-action:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.remote-action.danger:hover:not(:disabled) {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.remote-input {
+  font-family: var(--serif);
+  font-size: 13px;
+  color: var(--ink);
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: 7px;
+  padding: 7px 10px;
+  outline: none;
+}
+
+.remote-input:focus {
+  border-color: var(--accent);
+}
+
+.pairing {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+  align-items: flex-start;
+}
+
+/* The QR needs a light field whatever the scheme: a scanner reads dark-on-light
+   and an inverted code is one most phones refuse. */
+.qr {
+  background: #ffffff;
+  padding: var(--space-sm);
+  border-radius: var(--space-sm);
+  line-height: 0;
+}
+
+.qr svg {
+  width: 200px;
+  height: 200px;
+  display: block;
+}
+
+/* Outranks `.remote code`, which italicises keys on purpose. A pairing line is
+   read character by character and compared by eye; italics are the wrong face
+   for that. */
+.remote code.payload {
+  font-size: 11px;
+  font-style: normal;
+  line-height: 1.4;
+  color: var(--ink-dim);
+  background: var(--surface);
+  border: 1px solid var(--card-border);
+  border-radius: 6px;
+  padding: var(--space-sm);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+
+.devices {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-sm);
+}
+
+.devices li {
+  display: flex;
+  align-items: center;
+  gap: var(--space-md);
+}
+
+.devices li code {
+  flex: 1 1 auto;
+  font-size: 12.5px;
+}

@@ -37,6 +37,9 @@ iroh = "1"
 # The one secret in the system that travels out of band is the pairing token,
 # so its bytes come from the OS CSPRNG rather than from anything clever.
 getrandom = "0.3"
+# Renders the pairing payload as an SVG the desktop can show and a phone can
+# scan. Typing a 64-character key is not a pairing flow anyone completes.
+qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 tokio = { version = "1", features = ["rt-multi-thread", "io-util", "sync", "macros"] }
 
 [dev-dependencies]

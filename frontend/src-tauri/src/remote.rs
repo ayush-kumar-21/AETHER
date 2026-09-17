@@ -31,7 +31,7 @@ use std::time::{Duration, Instant};
 
 use iroh::endpoint::Connection;
 use iroh::{Endpoint, EndpointId};
-use tokio::io::{AsyncBufReadExt, BufReader};
+use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
 use tokio::sync::broadcast;
 
 /// The application protocol name. Bumped only for a breaking wire change; a new
@@ -55,6 +55,61 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// Longest handshake line accepted, in bytes. A hello is ~100 bytes; this is
 /// slack, not a budget.
 const MAX_HANDSHAKE: usize = 512;
+
+/// Longest protocol line accepted from a paired peer.
+///
+/// A `submit` is a sentence. 64KiB is far more than one and far less than a
+/// peer can use to exhaust this process.
+const MAX_LINE: usize = 64 * 1024;
+
+/// Read one newline-terminated line, refusing to buffer more than `max` bytes.
+///
+/// `AsyncBufReadExt::lines` reads to the newline with no ceiling, so a peer that
+/// sends bytes and never a newline makes this process grow until it dies —
+/// before it has authenticated, in the handshake's case. Checking the length
+/// *after* the read, which is what this replaces, tests a string that has
+/// already been paid for.
+async fn read_capped<R>(reader: &mut R, max: usize) -> std::io::Result<Option<String>>
+where
+    R: AsyncBufRead + Unpin,
+{
+    let too_long = || std::io::Error::new(std::io::ErrorKind::InvalidData, "line too long");
+    let mut line = Vec::new();
+    loop {
+        // The borrow of `reader` has to end before `consume`, hence the block.
+        let (done, eof, consumed) = {
+            let available = reader.fill_buf().await?;
+            if available.is_empty() {
+                (false, true, 0)
+            } else {
+                match available.iter().position(|&b| b == b'\n') {
+                    Some(at) => {
+                        if line.len() + at > max {
+                            return Err(too_long());
+                        }
+                        line.extend_from_slice(&available[..at]);
+                        (true, false, at + 1)
+                    }
+                    None => {
+                        if line.len() + available.len() > max {
+                            return Err(too_long());
+                        }
+                        line.extend_from_slice(available);
+                        let n = available.len();
+                        (false, false, n)
+                    }
+                }
+            }
+        };
+        reader.consume(consumed);
+        if eof {
+            return Ok((!line.is_empty()).then(|| String::from_utf8_lossy(&line).into_owned()));
+        }
+        if done {
+            return Ok(Some(String::from_utf8_lossy(&line).into_owned()));
+        }
+    }
+}
 
 /// The first line a client sends. `pair` is present only while pairing.
 #[derive(serde::Serialize, serde::Deserialize, Debug, Default)]
@@ -186,14 +241,32 @@ impl Store {
 /// most one live pairing token. One token rather than a set, because pairing is
 /// a thing the user is doing *right now* at the desktop — a second code minted
 /// while the first is live means the first was abandoned.
-#[derive(Default)]
 pub struct Auth {
     allowed: Mutex<HashSet<EndpointId>>,
     pending: Mutex<Option<PairingToken>>,
+    /// Fires when a device loses its authority.
+    ///
+    /// Removing a key from the set only stops the *next* connection. Revoking is
+    /// what you do about a phone someone else is holding, and that phone has an
+    /// open session right now — so every serving task watches this and drops the
+    /// peer it names.
+    revoked: broadcast::Sender<EndpointId>,
     /// Absent in tests, present in the app. The allowlist is written through on
     /// every change rather than at shutdown, because the change is a human
     /// pairing a device and a crash must not quietly undo it.
     store: Option<Store>,
+}
+
+impl Default for Auth {
+    fn default() -> Self {
+        let (revoked, _) = broadcast::channel(16);
+        Self {
+            allowed: Mutex::default(),
+            pending: Mutex::default(),
+            revoked,
+            store: None,
+        }
+    }
 }
 
 impl Auth {
@@ -201,8 +274,8 @@ impl Auth {
     pub fn restored(store: Store) -> Self {
         Self {
             allowed: Mutex::new(store.paired().into_iter().collect()),
-            pending: Mutex::new(None),
             store: Some(store),
+            ..Self::default()
         }
     }
 
@@ -211,9 +284,13 @@ impl Auth {
     fn with_allowed(keys: impl IntoIterator<Item = EndpointId>) -> Self {
         Self {
             allowed: Mutex::new(keys.into_iter().collect()),
-            pending: Mutex::new(None),
-            store: None,
+            ..Self::default()
         }
+    }
+
+    /// Watch for devices losing their authority. One subscription per session.
+    pub fn watch_revocations(&self) -> broadcast::Receiver<EndpointId> {
+        self.revoked.subscribe()
     }
 
     fn persist(&self, keys: &HashSet<EndpointId>) {
@@ -284,14 +361,17 @@ impl Auth {
 
     /// Withdraw a device's authority. Returns whether it was paired.
     ///
-    /// This is the answer to a lost phone, so it takes effect for new
-    /// connections immediately; an in-flight session is dropped when the host
-    /// loop next checks, or when the endpoint is closed.
+    /// This is the answer to a lost phone, so it takes effect immediately and
+    /// in both directions: the key is removed, and any session that key is
+    /// holding open right now is dropped.
     pub fn revoke(&self, peer: &EndpointId) -> bool {
         let mut allowed = self.allowed.lock().unwrap();
         let removed = allowed.remove(peer);
         if removed {
             self.persist(&allowed);
+            // Cut the session it is using right now. Errors only when nothing
+            // is serving, which is exactly when there is nothing to cut.
+            let _ = self.revoked.send(*peer);
         }
         removed
     }
@@ -316,14 +396,16 @@ where
     // handshake authenticated, so by the time we hold a Connection it is known.
     let peer = conn.remote_id();
     let (mut send, recv) = conn.accept_bi().await.map_err(|_| Denied::BadHandshake)?;
-    let mut lines = BufReader::new(recv).lines();
+    let mut lines = BufReader::new(recv);
 
-    let hello = match tokio::time::timeout(HANDSHAKE_TIMEOUT, lines.next_line()).await {
-        Ok(Ok(Some(line))) if line.len() <= MAX_HANDSHAKE => {
-            serde_json::from_str::<Hello>(&line).map_err(|_| Denied::BadHandshake)?
-        }
-        _ => return Err(Denied::BadHandshake),
-    };
+    let hello =
+        match tokio::time::timeout(HANDSHAKE_TIMEOUT, read_capped(&mut lines, MAX_HANDSHAKE)).await
+        {
+            Ok(Ok(Some(line))) => {
+                serde_json::from_str::<Hello>(&line).map_err(|_| Denied::BadHandshake)?
+            }
+            _ => return Err(Denied::BadHandshake),
+        };
 
     if let Err(denied) = auth.authorize(peer, &hello) {
         // Told, not just dropped: "not paired" and "wrong code" are different
@@ -357,17 +439,35 @@ where
         }
     });
 
-    // Commands up, until the peer goes away.
-    while let Ok(Some(line)) = lines.next_line().await {
-        if line.trim().is_empty() {
-            continue;
+    // Commands up, until the peer goes away or loses its authority.
+    let mut revoked = auth.watch_revocations();
+    loop {
+        tokio::select! {
+            line = read_capped(&mut lines, MAX_LINE) => {
+                let Ok(Some(line)) = line else { break };
+                if line.trim().is_empty() {
+                    continue;
+                }
+                // Named, every time. A remote control that cannot say which
+                // device asked for something is not one worth having, and this
+                // log is what makes "someone used my paired phone" a
+                // discoverable fact rather than a suspicion.
+                eprintln!("[aether] remote command from {peer}: {line}");
+                submit(&line);
+            }
+            gone = revoked.recv() => {
+                match gone {
+                    Ok(gone) if gone == peer => {
+                        eprintln!("[aether] remote session cut: {peer} was revoked");
+                        break;
+                    }
+                    // Another device revoked, or the channel lagged. Neither
+                    // says anything about this session.
+                    Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => continue,
+                    Err(broadcast::error::RecvError::Closed) => break,
+                }
+            }
         }
-        // Named, every time. A remote control that cannot say which device
-        // asked for something is not one worth having, and this log is what
-        // makes "someone used my paired phone" a discoverable fact rather than
-        // a suspicion.
-        eprintln!("[aether] remote command from {peer}: {line}");
-        submit(&line);
     }
     down.abort();
     Ok(peer)
@@ -404,6 +504,96 @@ pub async fn serve<F>(
             }
         });
     }
+}
+
+// -- The client half ---------------------------------------------------------
+
+/// A live link to a desktop, held by the phone.
+///
+/// The two directions are a task and a channel rather than a lock around the
+/// stream: a QUIC `SendStream` cannot be written from two places at once, and
+/// the alternative is a mutex that the reply pump would contend with on every
+/// event.
+pub struct Link {
+    outbound: tokio::sync::mpsc::UnboundedSender<String>,
+    conn: Connection,
+}
+
+impl Link {
+    /// Hand one protocol line to the desktop.
+    pub fn send(&self, line: &str) -> Result<(), String> {
+        self.outbound
+            .send(line.to_string())
+            .map_err(|_| "the link to your desktop has closed".to_string())
+    }
+
+    /// The desktop this is linked to.
+    pub fn host(&self) -> EndpointId {
+        self.conn.remote_id()
+    }
+
+    pub fn close(&self) {
+        self.conn.close(0u32.into(), b"bye");
+    }
+}
+
+/// Dial a desktop and start pumping its protocol both ways.
+///
+/// `pair` carries the one-time token the first time this device connects, and
+/// is `None` for ever afterwards — the desktop remembers the key.
+///
+/// `on_line` is called with every protocol line the desktop sends. It is handed
+/// the raw line rather than a parsed event for the same reason the host side
+/// forwards bytes: this layer does not know the vocabulary and must not have to
+/// learn it when the vocabulary grows.
+///
+/// `host` is normally a bare [`EndpointId`] — the key from the QR code, which
+/// discovery resolves to an address. It accepts a full `EndpointAddr` too,
+/// which is what a test with no discovery has to pass.
+pub async fn connect<F>(
+    endpoint: &Endpoint,
+    host: impl Into<iroh::EndpointAddr>,
+    pair: Option<String>,
+    on_line: F,
+) -> Result<Link, String>
+where
+    F: Fn(String) + Send + 'static,
+{
+    let conn = endpoint
+        .connect(host, ALPN)
+        .await
+        .map_err(|e| format!("could not reach that desktop: {e}"))?;
+    let (mut send, recv) = conn
+        .open_bi()
+        .await
+        .map_err(|e| format!("could not open the link: {e}"))?;
+
+    let hello = serde_json::to_string(&Hello { v: 1, pair }).map_err(|e| e.to_string())?;
+    send.write_all(format!("{hello}\n").as_bytes())
+        .await
+        .map_err(|e| format!("could not say hello: {e}"))?;
+
+    let (outbound, mut queue) = tokio::sync::mpsc::unbounded_channel::<String>();
+    tokio::spawn(async move {
+        while let Some(line) = queue.recv().await {
+            if send.write_all(line.as_bytes()).await.is_err()
+                || send.write_all(b"\n").await.is_err()
+            {
+                break;
+            }
+        }
+    });
+
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(recv);
+        while let Ok(Some(line)) = read_capped(&mut lines, MAX_LINE).await {
+            if !line.trim().is_empty() {
+                on_line(line);
+            }
+        }
+    });
+
+    Ok(Link { outbound, conn })
 }
 
 // -- Hex ---------------------------------------------------------------------
@@ -610,54 +800,50 @@ mod tests {
         let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
-    /// The end-to-end shape: two real endpoints, a pairing handshake, a command
-    /// travelling up and an event travelling down. No engine and no Tauri app —
-    /// `submit` is a channel and `events` is a broadcast.
-    #[tokio::test]
-    async fn a_paired_client_round_trips_a_command_and_an_event() {
+    async fn host_and_client() -> (Endpoint, Endpoint) {
         use iroh::endpoint::presets;
-
         let host = Endpoint::builder(presets::Minimal)
             .alpns(vec![ALPN.to_vec()])
             .bind()
             .await
             .unwrap();
         let client = Endpoint::builder(presets::Minimal).bind().await.unwrap();
+        (host, client)
+    }
 
+    /// The end-to-end shape: two real endpoints, a pairing handshake, a command
+    /// travelling up and an event travelling down — through the real client
+    /// half, so both sides of the wire are exercised. No engine and no Tauri
+    /// app: `submit` is a channel and `events` is a broadcast.
+    #[tokio::test]
+    async fn a_paired_client_round_trips_a_command_and_an_event() {
+        let (host, client) = host_and_client().await;
         let auth = std::sync::Arc::new(Auth::default());
         let token = auth.mint();
         let (events_tx, events_rx) = broadcast::channel::<String>(8);
         let (cmd_tx, mut cmd_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
 
         let host_addr = host.addr();
-        let serving = {
+        {
             let auth = auth.clone();
             tokio::spawn(async move {
-                let incoming = host.accept().await.expect("an incoming connection");
-                let conn = incoming.await.unwrap();
+                let conn = host.accept().await.unwrap().await.unwrap();
                 serve_connection(conn, &auth, events_rx, move |line| {
                     let _ = cmd_tx.send(line.to_string());
                 })
                 .await
-            })
-        };
+            });
+        }
 
-        let conn = client.connect(host_addr, ALPN).await.unwrap();
-        let (mut send, recv) = conn.open_bi().await.unwrap();
-        let mut lines = BufReader::new(recv).lines();
-
-        let hello = serde_json::to_string(&Hello {
-            v: 1,
-            pair: Some(token),
+        let (down_tx, mut down_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let link = connect(&client, host_addr, Some(token), move |line| {
+            let _ = down_tx.send(line);
         })
+        .await
         .unwrap();
-        send.write_all(format!("{hello}\n").as_bytes())
-            .await
-            .unwrap();
 
         // Up: a command from the phone reaches the engine's stdin.
-        send.write_all(b"{\"cmd\":\"submit\",\"task\":\"empty the trash\"}\n")
-            .await
+        link.send(r#"{"cmd":"submit","task":"empty the trash"}"#)
             .unwrap();
         let got = tokio::time::timeout(Duration::from_secs(10), cmd_rx.recv())
             .await
@@ -669,17 +855,87 @@ mod tests {
         events_tx
             .send(r#"{"event":"response","text":"Done."}"#.to_string())
             .unwrap();
-        let echoed = tokio::time::timeout(Duration::from_secs(10), lines.next_line())
+        let echoed = tokio::time::timeout(Duration::from_secs(10), down_rx.recv())
             .await
             .expect("the event should arrive")
-            .unwrap()
             .unwrap();
         assert!(echoed.contains("Done."));
 
-        // And the device is now paired for next time.
-        assert_eq!(auth.paired().len(), 1);
+        assert_eq!(auth.paired().len(), 1, "the device is paired for next time");
+        link.close();
+    }
 
-        conn.close(0u32.into(), b"done");
-        drop(serving);
+    /// The bug: the handshake used to read the whole line and *then* check its
+    /// length, so an unauthenticated peer could stream bytes with no newline
+    /// until this process died. The cap was decorative.
+    #[tokio::test]
+    async fn a_flood_before_authentication_is_refused_rather_than_buffered() {
+        let (host, client) = host_and_client().await;
+        let auth = std::sync::Arc::new(Auth::default());
+        let (_events_tx, events_rx) = broadcast::channel::<String>(8);
+
+        let host_addr = host.addr();
+        let serving = {
+            let auth = auth.clone();
+            tokio::spawn(async move {
+                let conn = host.accept().await.unwrap().await.unwrap();
+                serve_connection(conn, &auth, events_rx, |_| {}).await
+            })
+        };
+
+        let conn = client.connect(host_addr, ALPN).await.unwrap();
+        let (mut send, _recv) = conn.open_bi().await.unwrap();
+        // Well over MAX_HANDSHAKE, and deliberately never a newline.
+        let flood = vec![b'x'; MAX_HANDSHAKE * 8];
+        let _ = send.write_all(&flood).await;
+
+        let outcome = tokio::time::timeout(Duration::from_secs(20), serving)
+            .await
+            .expect("the host must not sit buffering it")
+            .unwrap();
+        assert_eq!(outcome, Err(Denied::BadHandshake));
+        assert!(auth.paired().is_empty());
+    }
+
+    /// The bug: revoking removed the key but left the session it was using wide
+    /// open. Revoking is what you do about a phone someone else is holding, so
+    /// "from the next connection onwards" is not an answer.
+    #[tokio::test]
+    async fn revoking_a_device_cuts_the_session_it_is_holding() {
+        let (host, client) = host_and_client().await;
+        let auth = std::sync::Arc::new(Auth::default());
+        let token = auth.mint();
+        let (_events_tx, events_rx) = broadcast::channel::<String>(8);
+
+        let host_addr = host.addr();
+        let serving = {
+            let auth = auth.clone();
+            tokio::spawn(async move {
+                let conn = host.accept().await.unwrap().await.unwrap();
+                serve_connection(conn, &auth, events_rx, |_| {}).await
+            })
+        };
+
+        let link = connect(&client, host_addr, Some(token), |_| {})
+            .await
+            .unwrap();
+        let phone = client.id();
+
+        // Wait for the pairing to land, so the revoke below is not a no-op race.
+        for _ in 0..200 {
+            if !auth.paired().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(auth.paired(), vec![phone]);
+
+        assert!(auth.revoke(&phone));
+        let outcome = tokio::time::timeout(Duration::from_secs(20), serving)
+            .await
+            .expect("the session must end when the device is revoked")
+            .unwrap();
+        assert_eq!(outcome, Ok(phone));
+        link.close();
     }
 }
