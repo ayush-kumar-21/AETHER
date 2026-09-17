@@ -42,6 +42,7 @@ frame would be measuring the wrong thing.
 | `src/skills.ts` | The capability list, hand-authored against the backend's verbs. |
 | `src/styles.css` | The two colour schemes, the serif stack and the spacing scale. |
 | `src-tauri/src/backend.rs` | Finds, launches and pipes the Go engine. |
+| `src-tauri/src/remote.rs` | The paired-device link: pairing, the allowlist, and the relay. |
 | `src-tauri/src/lib.rs` | The Tauri builder, and the mobile entry point. |
 | `src-tauri/tauri.conf.json` | The window: borderless, transparent, floating. |
 
@@ -101,14 +102,15 @@ the frontend cannot parse. Its stderr is Aether's log and is forwarded to ours.
 
 ## Desktop and mobile
 
-| Target | Interface | Engine |
-|---|---|---|
-| macOS, Windows, Linux | Yes | Yes — spawned as a child process |
-| Android | Yes | Yes, in principle — see below |
-| iOS | Yes | **No** |
+| Target | Interface | Engine on the device | Paired to a desktop |
+|---|---|---|---|
+| macOS, Windows, Linux | Yes | Yes — spawned as a child process | Hosts them |
+| Android | Yes | In principle — see below | Yes |
+| iOS | Yes | No | Yes |
 
-The interface is the same everywhere; the engine is not, and the reason is the
-operating system rather than the code.
+The interface is the same everywhere. A *local* engine is not, and the reason
+is the operating system rather than the code — but no mobile target depends on
+having one, because both reach a desktop instead.
 
 On **Android**, an app may only execute a file from its native library
 directory. A Go binary cross-compiled for `android/arm64` and shipped under
@@ -119,14 +121,25 @@ MediaProjection consent flow, neither of which the engine has. Conversation,
 memory and web search would work; driving another app would not.
 
 On **iOS** there is no fork and no exec — an app cannot start another process
-at all, and no entitlement grants it. The engine cannot run on the device, and
-`resolve()` says so in as many words rather than leaving `posix_spawn` to
-report "No such file or directory". The iOS target builds and the interface
-runs; it has nothing behind it.
+at all, and no entitlement grants it, so `resolve()` says so in as many words
+rather than leaving `posix_spawn` to report "No such file or directory".
 
-Neither mobile project is wired to a remote engine, because Aether automates
-the machine it runs on and a phone driving a desktop over a socket is a
-different product with a different threat model.
+That is a statement about *spawning*, not about Go. A future build can link the
+engine in-process instead (`go build -buildmode=c-archive`), which is how
+gomobile has always worked and which the split between `backend.rs` and
+`backend.ts` leaves room for — the vocabulary does not care where the lines
+come from. What no iOS build will ever do is the automation: there is no API
+for reading another app's screen or injecting touches, and that is a
+prohibition rather than a gap.
+
+Mobile therefore reaches a **desktop** engine rather than carrying its own —
+see `src-tauri/src/remote.rs` and
+[the design note](../docs/superpowers/specs/2026-09-18-remote-access-design.md).
+The link is iroh: QUIC dialled by public key, hole-punched where the network
+allows and relayed where it does not, so it works on cellular with no VPN and
+no port forwarding. Pairing is a QR code the desktop shows and the phone scans;
+after that the phone's key alone authorises it, and the desktop can revoke it.
+Remote access is off until it is turned on, every time.
 
 ```bash
 npm run tauri android dev    # needs ANDROID_HOME and NDK_HOME

@@ -30,6 +30,17 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = ["macos-private-api"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+# QUIC dialled by public key, with hole punching and a relay fallback — see
+# docs/superpowers/specs/2026-09-18-remote-access-design.md for why this and
+# not a hand-rolled socket.
+iroh = "1"
+# The one secret in the system that travels out of band is the pairing token,
+# so its bytes come from the OS CSPRNG rather than from anything clever.
+getrandom = "0.3"
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "sync", "macros"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"] }
 
 [features]
 # Used by `tauri dev`/`tauri build`; keeps devtools out of a release build.

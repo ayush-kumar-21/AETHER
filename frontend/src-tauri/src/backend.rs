@@ -21,6 +21,7 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::Mutex;
 
 use tauri::{AppHandle, Emitter, State};
+use tokio::sync::broadcast;
 
 /// The Tauri event every backend line is re-emitted as. `src/backend.ts`
 /// listens on exactly this name.
@@ -31,10 +32,38 @@ pub const EVENT: &str = "aether://event";
 /// `stdin` is held apart from `child` because the two are used from different
 /// places: every command writes to the pipe, and only shutdown touches the
 /// process. One mutex over both would make a slow write block a kill.
-#[derive(Default)]
 pub struct Backend {
     stdin: Mutex<Option<ChildStdin>>,
     child: Mutex<Option<Child>>,
+    /// Fan-out of every protocol line the engine emits.
+    ///
+    /// The web view gets its copy through `AppHandle::emit`; this is the second
+    /// audience — a paired phone on the other end of `remote.rs`. A broadcast
+    /// rather than a list of sinks because subscribers come and go with the
+    /// network and none of them may block the others.
+    events: broadcast::Sender<String>,
+}
+
+impl Default for Backend {
+    fn default() -> Self {
+        // 256 lines of slack. A vision loop narrates steadily and a phone on a
+        // train reconnects; a subscriber that falls this far behind is dropped
+        // rather than allowed to stall the channel for the local UI.
+        let (events, _) = broadcast::channel(256);
+        Self {
+            stdin: Mutex::default(),
+            child: Mutex::default(),
+            events,
+        }
+    }
+}
+
+impl Backend {
+    /// The event fan-out, for handing to a long-lived accept loop that has to
+    /// subscribe once per connection.
+    pub fn events(&self) -> broadcast::Sender<String> {
+        self.events.clone()
+    }
 }
 
 /// Report a failure to the UI as an `error` event rather than as a rejected
@@ -101,6 +130,7 @@ pub fn start(app: AppHandle, state: State<'_, Backend>) -> Result<(), String> {
     // One reader thread per pipe rather than async: these are two blocking line
     // loops that live as long as the process does, which is what a thread is.
     let out_app = app.clone();
+    let out_events = state.events();
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines() {
             let Ok(line) = line else { break };
@@ -110,6 +140,9 @@ pub fn start(app: AppHandle, state: State<'_, Backend>) -> Result<(), String> {
             match serde_json::from_str::<serde_json::Value>(&line) {
                 Ok(value) if value.is_object() => {
                     let _ = out_app.emit(EVENT, value);
+                    // Ignored when nobody is listening remotely, which is the
+                    // normal case — `send` errors only on zero subscribers.
+                    let _ = out_events.send(line);
                 }
                 // A non-JSON line on stdout means something in the backend
                 // printed where it should not have. Surface it rather than
@@ -147,13 +180,25 @@ pub fn start(app: AppHandle, state: State<'_, Backend>) -> Result<(), String> {
 /// third place to edit every time the vocabulary grows.
 #[tauri::command]
 pub fn send(state: State<'_, Backend>, command: serde_json::Value) -> Result<(), String> {
+    let line = serde_json::to_string(&command).map_err(|e| e.to_string())?;
+    submit_line(&state, &line)
+}
+
+/// Write one already-encoded protocol line to the engine's stdin.
+///
+/// The remote link's path in, and the local command's path in once it has
+/// encoded its JSON. Takes a `&str` rather than a `Value` because a line
+/// arriving from a paired phone is already text and re-parsing it here would
+/// only be an opportunity to change it.
+pub fn submit_line(state: &Backend, line: &str) -> Result<(), String> {
     let mut guard = state.stdin.lock().unwrap();
     let Some(stdin) = guard.as_mut() else {
         return Err("the backend is not running".into());
     };
-    let mut line = serde_json::to_vec(&command).map_err(|e| e.to_string())?;
-    line.push(b'\n');
-    stdin.write_all(&line).map_err(|e| e.to_string())?;
+    stdin
+        .write_all(line.as_bytes())
+        .map_err(|e| e.to_string())?;
+    stdin.write_all(b"\n").map_err(|e| e.to_string())?;
     stdin.flush().map_err(|e| e.to_string())
 }
 
