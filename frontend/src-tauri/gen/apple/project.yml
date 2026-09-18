@@ -2,7 +2,7 @@ name: aether
 options:
   bundleIdPrefix: com.aether.agent
   deploymentTarget:
-    iOS: 14.0
+    iOS: 16.0
 fileGroups: [../../src]
 configs:
   debug: debug

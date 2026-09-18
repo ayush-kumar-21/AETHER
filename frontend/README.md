@@ -149,7 +149,23 @@ every time.
 
 ```bash
 npm run tauri android dev    # needs ANDROID_HOME and NDK_HOME
-npm run tauri ios dev        # needs Xcode
+npm run tauri ios dev        # needs Xcode and a signed-in Apple ID
+```
+
+**iOS compiles and links**, verified against a real `xcodebuild`. Getting there
+needed three upstream patches: iroh 1.2's dependency tree assumes "Apple" means
+macOS in three places, and the iOS SDK ships the same SystemConfiguration
+headers as macOS with the symbols marked `API_UNAVAILABLE(ios)` — so it builds
+and then fails at link. `cargo check` and `clippy` both pass, because neither
+links. See [`src-tauri/vendor/README.md`](src-tauri/vendor/README.md).
+
+Installing on a device or a simulator additionally needs a **development team**:
+`tauri ios dev` archives, and archiving is a signing operation. Add an Apple ID
+in Xcode → Settings → Accounts (a free one works and issues 7-day profiles),
+then set the team:
+
+```bash
+export IOS_DEVELOPMENT_TEAM=XXXXXXXXXX
 ```
 
 ## Fonts

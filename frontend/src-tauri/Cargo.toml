@@ -49,3 +49,11 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "time", "sync"
 # Used by `tauri dev`/`tauri build`; keeps devtools out of a release build.
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+# iroh 1.2 does not link for iOS: its DNS resolver takes the macOS code path on
+# any Apple target, and that path is built on SystemConfiguration symbols the
+# iOS SDK marks API_UNAVAILABLE. See vendor/n0-dns-resolver/src/system_config.rs
+# for the four-line fix. Remove this block once upstream narrows the gate.
+[patch.crates-io]
+n0-dns-resolver = { path = "vendor/n0-dns-resolver" }
+netdev = { path = "vendor/netdev" }
