@@ -52,6 +52,18 @@ func (e *episode) did(action dispatch.Action) {
 	e.actions = append(e.actions, action)
 }
 
+// retarget re-points the record at a different request, keeping the actions.
+//
+// For the correction retry: `run` began the episode with whatever the user
+// typed, and what they typed was the complaint. Left alone, the retry's steps
+// would be filed under "no, use the Dock instead" as though that were a thing
+// anyone would ever ask for again — and the next "no" would demote *that*.
+func (e *episode) retarget(task string) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.task = task
+}
+
 // wentWrong marks the task as failed. Idempotent; the first error is enough.
 func (e *episode) wentWrong() {
 	e.mu.Lock()
@@ -103,7 +115,7 @@ func (w *Worker) learn() {
 		return
 	}
 	w.episode.mu.Lock()
-	task, failed := w.episode.task, w.episode.failed
+	task, failed, ran := w.episode.task, w.episode.failed, len(w.episode.actions)
 	w.episode.mu.Unlock()
 
 	p, stored := w.memory.RecordProcess(task, steps, !failed)
@@ -111,7 +123,7 @@ func (w *Worker) learn() {
 		return
 	}
 	log.Printf("[aether] learned process for %q: %d step(s), %d/%d, confidence %.2f",
-		task, len(w.episode.actions), p.Successes, p.Successes+p.Failures, p.Confidence())
+		task, ran, p.Successes, p.Successes+p.Failures, p.Confidence())
 	// Remembered so a complaint in the next breath has something to point at.
 	w.lastRun.set(p.ID, task)
 }
@@ -184,6 +196,9 @@ func (w *Worker) handleCorrection(task string) bool {
 
 	w.memory.NoteCorrection(original, c.Guidance)
 	w.emit(protocol.Status("Noted. Trying that again …"))
+	// What runs now is the original request, and that is the key its steps have
+	// to be learned under.
+	w.episode.retarget(original)
 	w.routeSegment(original)
 	return true
 }
@@ -196,14 +211,19 @@ func (w *Worker) handleCorrection(task string) bool {
 // arrives where it is needed without giving the action shape a second place to
 // be edited. The *episode* still records the original task, so guidance never
 // fragments the key a process is learned under.
-func (w *Worker) withCorrections(goal string) string {
+// `task` is what the user typed and is the key guidance is filed under; `goal`
+// is whatever of it is still to do, and is what the note gets appended to.
+// They are the same string whenever the planner parsed nothing, and must not be
+// conflated when it parsed something — that mismatch is what made an earlier
+// version look up a key nothing was ever written to.
+func (w *Worker) withCorrections(task, goal string) string {
 	if w.memory == nil {
 		return goal
 	}
-	notes := w.memory.NotesFor(goal)
+	notes := w.memory.NotesFor(task)
 	if len(notes) == 0 {
 		return goal
 	}
-	log.Printf("[aether] applying %d correction(s) to %q", len(notes), goal)
+	log.Printf("[aether] applying %d correction(s) to %q", len(notes), task)
 	return goal + " (the user has said: " + strings.Join(notes, "; ") + ")"
 }

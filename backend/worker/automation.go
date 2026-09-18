@@ -52,6 +52,23 @@ func (w *Worker) runAutomation(task string) {
 	}
 	defer w.stopRecording()
 
+	// Phase 0: a way that worked before.
+	//
+	// Keyed on the whole request, because that is the key the whole episode is
+	// recorded under — `learn` files `episode.task`, which is what the user
+	// actually typed. Looking it up under the planner's *remainder* instead
+	// read a key nothing is ever written to, and only appeared to work when the
+	// remainder happened to resemble the whole sentence.
+	//
+	// Ahead of the planner rather than after it, for the same reason: the
+	// stored sequence already contains whatever the planner contributed the
+	// last time this ran, so parsing first and then replaying would do that
+	// part twice. A replay that fails falls straight through to the planner
+	// below, which is the path this is trying to save rather than replace.
+	if w.replayLearned(task) {
+		return
+	}
+
 	plan := w.planner.Parse(task)
 	goal := plan.InteractiveGoal
 
@@ -79,20 +96,11 @@ func (w *Worker) runAutomation(task string) {
 		goal = task
 	}
 
-	// Phase 1.5: a way that worked before.
-	//
-	// Placed here deliberately — after the deterministic planner, which is free
-	// and exact, and before decomposition and the vision loop, which are several
-	// model calls and a screenshot per step. This is the phase that makes asking
-	// twice cheaper than asking once.
-	if goal != "" && w.replayLearned(goal) {
-		return
-	}
-
-	// Whatever the user has said about how this should be done, folded in for
-	// the phases that ask a model. After replay, which wants the clean goal,
-	// and before the expensive paths, which are the ones that can act on it.
-	goal = w.withCorrections(goal)
+	// Whatever the user has said about how this should be done, folded into the
+	// goal for the phases that ask a model. Looked up under `task` and appended
+	// to `goal` — the notes are filed against what the user typed, and the goal
+	// is only the part still to do.
+	goal = w.withCorrections(task, goal)
 
 	// Phase 2: break what is left into pieces that are each one action, then
 	// plan and run each piece.

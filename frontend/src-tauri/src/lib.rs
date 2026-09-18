@@ -38,14 +38,21 @@ struct Remote {
     /// and silently unpair every device that had ever scanned a code.
     secret: iroh::SecretKey,
     auth: Arc<remote::Auth>,
-    /// The listening endpoint, when hosting. Desktop's side.
+    /// This device's single presence on the network, used for *both* roles.
+    ///
+    /// One endpoint rather than one per role, and that is a correctness matter
+    /// rather than tidiness: an endpoint's identity is its key, and binding two
+    /// with the same key publishes one `EndpointId` at two addresses. A phone
+    /// dialling it could then land on the one with no accept loop behind it, so
+    /// a desktop that both hosted for a phone and drove another desktop became
+    /// unreachable to the phone.
     endpoint: Mutex<Option<Endpoint>>,
-    /// Held while `remote_enable` is binding, so a double tap on the switch
-    /// does not leave a second endpoint bound and unreachable.
+    /// Whether the accept loop is running. Distinct from `endpoint` being
+    /// bound, which dialling out also does.
+    serving: AtomicBool,
+    /// Held while the endpoint is being bound, so two callers race to set it
+    /// and only one binds.
     binding: AtomicBool,
-    /// The dialling endpoint and the live link, when driving someone else's
-    /// engine. The phone's side.
-    client: Mutex<Option<Endpoint>>,
     link: Mutex<Option<remote::Link>>,
 }
 
@@ -55,8 +62,8 @@ impl Remote {
             secret: store.secret_key(),
             auth: Arc::new(remote::Auth::restored(store)),
             endpoint: Mutex::new(None),
+            serving: AtomicBool::new(false),
             binding: AtomicBool::new(false),
-            client: Mutex::new(None),
             link: Mutex::new(None),
         }
     }
@@ -72,8 +79,22 @@ impl Remote {
 #[tauri::command]
 fn send(app: AppHandle, command: serde_json::Value) -> Result<(), String> {
     let line = serde_json::to_string(&command).map_err(|e| e.to_string())?;
-    if let Some(link) = app.state::<Remote>().link.lock().unwrap().as_ref() {
-        return link.send(&line);
+    {
+        let remote = app.state::<Remote>();
+        let mut guard = remote.link.lock().unwrap();
+        if let Some(link) = guard.as_ref() {
+            match link.send(&line) {
+                Ok(()) => return Ok(()),
+                Err(e) => {
+                    // The desktop went away. Clear the link rather than
+                    // failing every command from here on — a dead link that
+                    // stays in place is a device that can never talk to
+                    // anything again, including its own engine.
+                    eprintln!("[aether] the remote link has closed ({e}); unlinking");
+                    *guard = None;
+                }
+            }
+        }
     }
     backend::submit_line(&app.state::<backend::Backend>(), &line)
 }
@@ -96,13 +117,14 @@ fn remote_status(app: AppHandle) -> RemoteStatus {
     // Each lock read into a local before the struct is built: holding two guards
     // across a struct literal is how this borrowed the state for longer than the
     // command owned it.
-    let (enabled, endpoint_id) = {
-        let endpoint = state.endpoint.lock().unwrap();
-        (
-            endpoint.is_some(),
-            endpoint.as_ref().map(|e| e.id().to_string()),
-        )
-    };
+    let endpoint_id = state
+        .endpoint
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(|e| e.id().to_string());
+    // Bound and accepting are different things: dialling out binds too.
+    let enabled = state.serving.load(Ordering::SeqCst);
     let linked_to = state
         .link
         .lock()
@@ -124,30 +146,48 @@ fn remote_status(app: AppHandle) -> RemoteStatus {
 /// paths where it fails. The relay carries packets it cannot read — QUIC is
 /// end-to-end encrypted between the two endpoint keys — so the fallback costs
 /// latency, not confidentiality.
-#[tauri::command]
-async fn remote_enable(app: AppHandle) -> Result<String, String> {
-    if let Some(id) = remote_status(app.clone()).endpoint_id {
-        return Ok(id); // Already listening. Enabling twice is not two endpoints.
+/// Bind this device's endpoint, or hand back the one already bound.
+///
+/// Both roles come through here — hosting and dialling out — because they are
+/// the same device on the same network under the same key.
+async fn endpoint_for(app: &AppHandle) -> Result<Endpoint, String> {
+    if let Some(endpoint) = app.state::<Remote>().endpoint.lock().unwrap().clone() {
+        return Ok(endpoint);
     }
     // Binding is async, so the check above cannot be held across it under a
-    // plain lock. This flag is the guard instead: two taps on the switch race
-    // to set it and only one proceeds.
+    // plain lock. This flag is the guard instead: two callers race to set it
+    // and only one binds.
     if app.state::<Remote>().binding.swap(true, Ordering::SeqCst) {
         return Err("remote access is already starting".into());
     }
-    let result = bind_and_serve(&app).await;
-    app.state::<Remote>().binding.store(false, Ordering::SeqCst);
-    result
-}
-
-async fn bind_and_serve(app: &AppHandle) -> Result<String, String> {
-    let endpoint = Endpoint::builder(presets::N0)
+    let bound = Endpoint::builder(presets::N0)
         .secret_key(app.state::<Remote>().secret.clone())
+        // Configured even when only dialling: it costs nothing, and it means
+        // turning hosting on later needs no rebind and no new identity.
         .alpns(vec![remote::ALPN.to_vec()])
         .bind()
         .await
-        .map_err(|e| format!("could not start remote access: {e}"))?;
+        .map_err(|e| format!("could not start networking: {e}"));
+    app.state::<Remote>().binding.store(false, Ordering::SeqCst);
+
+    let endpoint = bound?;
+    *app.state::<Remote>().endpoint.lock().unwrap() = Some(endpoint.clone());
+    Ok(endpoint)
+}
+
+/// Start accepting paired devices.
+///
+/// `presets::N0` is hole punching with n0's relays as the fallback for the
+/// paths where it fails. The relay carries packets it cannot read — QUIC is
+/// end-to-end encrypted between the two endpoint keys — so the fallback costs
+/// latency, not confidentiality.
+#[tauri::command]
+async fn remote_enable(app: AppHandle) -> Result<String, String> {
+    let endpoint = endpoint_for(&app).await?;
     let id = endpoint.id().to_string();
+    if app.state::<Remote>().serving.swap(true, Ordering::SeqCst) {
+        return Ok(id); // Already accepting. Enabling twice is not two loops.
+    }
 
     // The accept loop reaches the engine through the app handle rather than a
     // captured reference, because it outlives any borrow this command could
@@ -166,11 +206,8 @@ async fn bind_and_serve(app: &AppHandle) -> Result<String, String> {
         }
     };
 
-    let state = app.state::<Remote>();
-    let auth = state.auth.clone();
+    let auth = app.state::<Remote>().auth.clone();
     let events = app.state::<backend::Backend>().events();
-    *state.endpoint.lock().unwrap() = Some(endpoint.clone());
-
     tauri::async_runtime::spawn(remote::serve(endpoint, auth, events, submit));
     eprintln!("[aether] remote access on — this desktop is {id}");
     Ok(id)
@@ -179,7 +216,17 @@ async fn bind_and_serve(app: &AppHandle) -> Result<String, String> {
 /// Stop listening. Live sessions go with the endpoint.
 #[tauri::command]
 async fn remote_disable(app: AppHandle) -> Result<(), String> {
-    let endpoint = app.state::<Remote>().endpoint.lock().unwrap().take();
+    let state = app.state::<Remote>();
+    state.serving.store(false, Ordering::SeqCst);
+    // Off means off. The endpoint is this device's whole presence on the
+    // network, so closing it ends inbound sessions *and* any link this device
+    // was driving — which is the honest reading of the switch, and the only one
+    // that does not leave a paired phone talking to a desktop that says it is
+    // not listening.
+    if let Some(link) = state.link.lock().unwrap().take() {
+        link.close();
+    }
+    let endpoint = state.endpoint.lock().unwrap().take();
     if let Some(endpoint) = endpoint {
         endpoint.close().await;
         eprintln!("[aether] remote access off");
@@ -195,9 +242,12 @@ async fn remote_disable(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 fn remote_pair(app: AppHandle) -> Result<String, String> {
     let status = remote_status(app.clone());
+    if !status.enabled {
+        return Err("turn remote access on before pairing a device".into());
+    }
     let endpoint_id = status
         .endpoint_id
-        .ok_or("turn remote access on before pairing a device")?;
+        .ok_or("remote access is not listening yet")?;
     let token = app.state::<Remote>().auth.mint();
     let payload = serde_json::json!({
         "v": 1,
@@ -243,21 +293,10 @@ async fn remote_connect(
         .parse()
         .map_err(|_| "that is not a desktop key".to_string())?;
 
-    // One dialling endpoint for the life of the app: its key is *this device's*
-    // identity, and a new one per attempt would mean re-pairing every time.
-    let existing = app.state::<Remote>().client.lock().unwrap().clone();
-    let client = match existing {
-        Some(endpoint) => endpoint,
-        None => {
-            let endpoint = Endpoint::builder(presets::N0)
-                .secret_key(app.state::<Remote>().secret.clone())
-                .bind()
-                .await
-                .map_err(|e| format!("could not start networking: {e}"))?;
-            *app.state::<Remote>().client.lock().unwrap() = Some(endpoint.clone());
-            endpoint
-        }
-    };
+    // The same endpoint the host role uses. One identity per device: a second
+    // key here would mean re-pairing every time, and a second *endpoint* under
+    // the same key would make this desktop unreachable to its own phone.
+    let client = endpoint_for(&app).await?;
 
     let handle = app.clone();
     let link = remote::connect(&client, host, pair, move |line| {
@@ -273,7 +312,12 @@ async fn remote_connect(
     .await?;
 
     let host = link.host().to_string();
-    *app.state::<Remote>().link.lock().unwrap() = Some(link);
+    // Replace, and close what was replaced. Leaving the old link in place kept
+    // its two pump tasks running and its QUIC connection open, which the far
+    // end reads as a second live session from one device.
+    if let Some(previous) = app.state::<Remote>().link.lock().unwrap().replace(link) {
+        previous.close();
+    }
     eprintln!("[aether] linked to desktop {host}");
     Ok(host)
 }

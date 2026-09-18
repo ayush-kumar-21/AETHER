@@ -171,3 +171,65 @@ func TestACorrectionWithNothingToCorrectIsJustAMessage(t *testing.T) {
 			after.Successes, after.Failures)
 	}
 }
+
+// The bug this pins: `learn` files the episode under what the user typed, but
+// replay used to look it up under the planner's *remainder*. Those are the same
+// string only when the planner parsed nothing, so for every partially-parsed
+// request the lookup read a key nothing was ever written to — and it only
+// appeared to work when the remainder happened to resemble the whole sentence.
+//
+// Running the same request until it is trusted and then once more is the test:
+// it can only replay if what was written and what is read agree.
+func TestWhatIsLearnedIsLookedUpUnderTheSameKey(t *testing.T) {
+	store := testStore(t)
+
+	const task = "open Notes"
+	for i := 0; i < processMinRuns; i++ {
+		w, rec := learningWorker(t, store)
+		w.Submit(task)
+		rec.waitForFinished(t)
+	}
+
+	learned, ok := store.RecallProcess(task)
+	if !ok || learned.Confidence() < processTrust {
+		t.Fatalf("two clean runs should leave a trusted process, got %+v", learned)
+	}
+
+	w, rec := learningWorker(t, store)
+	w.Submit(task)
+	rec.waitForFinished(t)
+
+	var replayed bool
+	for _, s := range rec.texts(protocol.EventStatusUpdate) {
+		if strings.Contains(s, "worked last time") {
+			replayed = true
+		}
+	}
+	if !replayed {
+		t.Fatalf("the third run should have replayed what the first two taught; statuses were %q",
+			rec.texts(protocol.EventStatusUpdate))
+	}
+}
+
+// A retry after a correction is a run of the *original* request. Its steps must
+// be learned under that, not under the complaint that triggered it — otherwise
+// Aether files a process for "no, use the Dock instead", which is not a thing
+// anyone will ever ask for, and the next "no" demotes that instead.
+func TestACorrectionRetryIsLearnedUnderTheOriginalRequest(t *testing.T) {
+	store := testStore(t)
+	seed, _ := store.RecordProcess("open Notes", `[{"action":"wait","seconds":0.01}]`, true)
+
+	w, rec := learningWorker(t, store)
+	w.lastRun.set(seed.ID, "open Notes")
+	w.Submit("no, use the Dock instead")
+	rec.waitForFinished(t)
+
+	for _, p := range store.AllProcesses() {
+		if strings.HasPrefix(strings.ToLower(p.Task), "no,") {
+			t.Fatalf("a complaint was filed as a request: %q", p.Task)
+		}
+	}
+	if _, ok := store.RecallProcess("open Notes"); !ok {
+		t.Fatal("the retry should still be learned under the original request")
+	}
+}

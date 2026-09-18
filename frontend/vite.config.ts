@@ -1,4 +1,7 @@
-import { defineConfig } from "vite";
+// From `vitest/config`, not `vite`: Vitest 4 stopped augmenting Vite's own
+// `UserConfig` with the `test` key, so the plain Vite `defineConfig` rejects
+// the block below.
+import { defineConfig } from "vitest/config";
 import solid from "vite-plugin-solid";
 
 // Declared rather than pulled in from `@types/node`. This file is the only
