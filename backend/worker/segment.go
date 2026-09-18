@@ -132,6 +132,16 @@ func (w *Worker) routeSegment(task string) {
 		return
 	}
 
+	// "No, not like that" — a complaint about the task that just finished.
+	//
+	// Ahead of everything, including the messaging skill: "no, use Mail
+	// instead" opens with a correction and names an app, and routing it as a
+	// request to send mail would act on the complaint rather than learn from
+	// it. Harmless when nothing has just run — see handleCorrection.
+	if w.handleCorrection(task) {
+		return
+	}
+
 	// Has this been done before, and did it work?
 	//
 	// Ahead of the classifier on purpose. The classifier is a general model of

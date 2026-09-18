@@ -167,3 +167,68 @@ func TestTheKeyIgnoresNoiseButNotTheVerb(t *testing.T) {
 		t.Fatal("a different verb is a different request")
 	}
 }
+
+// A task can finish cleanly and still be wrong. Demote is the only path by
+// which the user's judgement — the only one that knows — reaches the score.
+func TestDemotingMarksAWayAsWrongEvenThoughItFinished(t *testing.T) {
+	s := open(t)
+	p, _ := s.RecordProcess("email Priya", openMail, true)
+	if p.Confidence() <= 0.5 {
+		t.Fatalf("a clean run should start above the line, got %.2f", p.Confidence())
+	}
+
+	if !s.Demote(p.ID) {
+		t.Fatal("demoting the run that just happened should take")
+	}
+	got, _ := s.RecallProcess("email Priya")
+	if got.Failures != 1 {
+		t.Fatalf("the correction should read as a failure, got %d/%d",
+			got.Successes, got.Failures)
+	}
+	if got.Confidence() != 0.5 {
+		t.Fatalf("one for and one against is 0.5, got %.2f", got.Confidence())
+	}
+	if s.Demote(0) {
+		t.Fatal("demoting a row that is not there should report that it did nothing")
+	}
+}
+
+func TestGuidanceIsKeptAgainstTheRequestAndReachesANearPhrasing(t *testing.T) {
+	s := open(t)
+	s.NoteCorrection("email Priya about the invoice", "use the Archive folder")
+
+	if notes := s.NotesFor("email Priya about the invoices"); len(notes) != 1 ||
+		notes[0] != "use the Archive folder" {
+		t.Fatalf("guidance should reach a near-identical request, got %v", notes)
+	}
+	if notes := s.NotesFor("empty the trash"); len(notes) != 0 {
+		t.Fatalf("guidance must not leak to an unrelated request, got %v", notes)
+	}
+}
+
+// Being told the same thing twice is emphasis, not two instructions — and a
+// model handed a pile of contradictory notes follows none of them.
+func TestGuidanceCollapsesDuplicatesAndIsCapped(t *testing.T) {
+	s := open(t)
+	s.NoteCorrection("do the thing", "use the toolbar")
+	s.NoteCorrection("do the thing", "use the toolbar")
+	if notes := s.NotesFor("do the thing"); len(notes) != 1 {
+		t.Fatalf("the same note twice is one note, got %v", notes)
+	}
+	for _, n := range []string{"a", "b", "c", "d", "e"} {
+		s.NoteCorrection("do the thing", n)
+	}
+	if notes := s.NotesFor("do the thing"); len(notes) > maxNotes {
+		t.Fatalf("at most %d notes should be carried, got %d", maxNotes, len(notes))
+	}
+}
+
+// Corrections are knowledge about how to work, not conversation.
+func TestCorrectionsSurviveClearingHistory(t *testing.T) {
+	s := open(t)
+	s.NoteCorrection("email Priya", "use the Archive folder")
+	s.Clear(true, true)
+	if notes := s.NotesFor("email Priya"); len(notes) != 1 {
+		t.Fatalf("guidance must survive the history being erased, got %v", notes)
+	}
+}

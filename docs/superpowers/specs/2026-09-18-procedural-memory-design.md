@@ -1,7 +1,7 @@
 # Procedural memory — design
 
-**Status:** the store, recording, replay and routing are built. Corrections,
-classifier adaptation and the fine-tuning corpus are not. 2026-09-18
+**Status:** the store, recording, replay, routing and corrections are built.
+Classifier adaptation and the fine-tuning corpus are not. 2026-09-18
 **Scope:** Aether getting better at doing things by doing them, and keeping
 that when the conversation is gone.
 
@@ -108,21 +108,62 @@ process — it is on disk and recall still offers it — it just will not act on
 unprompted. Being slow is an annoyance; doing the wrong thing to someone's
 desktop is not.
 
+## Corrections
+
+Outcomes miss the case that matters most: the task that *finished* and was
+still wrong. Aether clicked something, reported success, and the user watched
+it do the wrong thing. Nothing in the exit status knows that.
+
+`backend/correction` is the grammar for them saying so — a regex, not a model
+call, because a complaint has to be recognised before anything else looks at
+the sentence and a second guess in front of an unambiguous instruction is worse
+than none.
+
+**It needed no protocol change and no new UI.** A correction is just something
+you type in the bar. That fell out of putting the check in `routeSegment` ahead
+of everything else, including the messaging skill — "no, use Mail instead"
+opens with a complaint and names an app, and routing it as a request to send
+mail would act on the complaint rather than learn from it.
+
+Three things happen, for different reasons:
+
+1. **The variant is demoted.** `Demote(id)` rather than `RecordProcess`,
+   because the caller knows *which* way was wrong and does not have the steps
+   to hand. This is the only path by which the user's judgement reaches the
+   score.
+2. **Guidance is filed against the request, not the variant.** The note is
+   about what the *right* answer looks like, and the variant it was said about
+   is the one never going to be used again. Attaching it there would file the
+   lesson with the mistake. Duplicates collapse — being told twice is emphasis
+   — and at most three are carried, because a model handed nine contradictory
+   instructions about one button follows none of them.
+3. **With guidance, the task runs again.** Without it there is nothing new to
+   go on and a retry would repeat itself, so it is acknowledged and left there.
+
+Guidance reaches the model by being appended to the *goal string* rather than
+threaded through every prompt-building call. The episode still records the
+original task, so a note never fragments the key a process is learned under.
+
+### Precision over recall
+
+The two directions cost very differently. A missed correction is one lost
+lesson and the user can say it again. A false positive demotes a process that
+works and files nonsense against it, so Aether gets *worse* at something it had
+right. Every pattern is anchored at the start of the sentence and requires an
+explicit negation.
+
+The guard that makes it safe to put ahead of everything is not in the grammar
+at all: `lastRun` is in memory and per session, so with nothing just finished
+"no" is only a word and routes like any other message. A restart clears it.
+
 ## Not built
 
-The remaining layers, in the order they should be done:
-
-1. **Explicit corrections.** "No, use the other button" after a task, written
-   back against the variant that just ran. Needs a `correct` command in the
-   protocol, worker handling, and a path in the bar. This is the chosen signal
-   and the biggest remaining gap: today Aether learns from outcomes, not from
-   being told.
-2. **Classifier adaptation.** `backend/classifier` is a trained logistic
+1. **Classifier adaptation.** `backend/classifier` is a trained logistic
    regression with an exported `model.json` and a Python pipeline in `python/`.
-   Corrections are labelled examples; an online SGD step against them would
+   Corrections are now labelled examples, and stored; an online SGD step would
    make routing fit this user's phrasing. The featuriser is implemented twice
    (Go and Python) and must stay in step — see `aether-train`.
-3. **A fine-tuning corpus.** `AllProcesses` exists partly for this: task,
+2. **A fine-tuning corpus.** `AllProcesses` exists partly for this: task,
    steps and outcome is exactly the shape a LoRA run wants. Note honestly that
    Ollama has no online fine-tuning path, so this means an offline training
    loop and re-importing models. The corpus export is cheap and useful on its

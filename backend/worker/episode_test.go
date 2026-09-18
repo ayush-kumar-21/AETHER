@@ -98,3 +98,76 @@ func TestALearnedProcessIsReplayedInsteadOfTheVisionLoop(t *testing.T) {
 			p.Attempts(), after.Attempts())
 	}
 }
+
+// "No, not like that" about the task that just ran: the way it was done is
+// demoted even though it finished cleanly, and what the user said instead is
+// kept.
+func TestACorrectionDemotesWhatJustRanAndKeepsTheGuidance(t *testing.T) {
+	store := testStore(t)
+	w, rec := learningWorker(t, store)
+
+	w.Submit("open Notes")
+	rec.waitForFinished(t)
+	before, ok := store.RecallProcess("open Notes")
+	if !ok || before.Failures != 0 {
+		t.Fatalf("expected one clean run first, got %+v", before)
+	}
+
+	w2, rec2 := learningWorker(t, store)
+	w2.lastRun.set(before.ID, "open Notes")
+	w2.Submit("no, use the Dock instead")
+	rec2.waitForFinished(t)
+
+	after, _ := store.RecallProcess("open Notes")
+	if after.Failures == 0 {
+		t.Fatalf("the correction should have demoted it, got %d/%d",
+			after.Successes, after.Failures)
+	}
+	notes := store.NotesFor("open Notes")
+	if len(notes) != 1 || !strings.Contains(notes[0], "Dock") {
+		t.Fatalf("the guidance should have been kept, got %v", notes)
+	}
+}
+
+// A bare "no" is a complete correction: it demotes, and says so, without
+// retrying — there is nothing new to go on and a retry would repeat itself.
+func TestABareNoDemotesAndSaysSoWithoutRetrying(t *testing.T) {
+	store := testStore(t)
+	store.RecordProcess("open Notes", `[{"action":"wait","seconds":0.01}]`, true)
+	p, _ := store.RecallProcess("open Notes")
+
+	w, rec := learningWorker(t, store)
+	w.lastRun.set(p.ID, "open Notes")
+	w.Submit("no, that's wrong")
+	rec.waitForFinished(t)
+
+	after, _ := store.RecallProcess("open Notes")
+	if after.Failures != 1 {
+		t.Fatalf("it should be demoted once, got %d/%d", after.Successes, after.Failures)
+	}
+	if notes := store.NotesFor("open Notes"); len(notes) != 0 {
+		t.Fatalf("a bare complaint teaches no guidance, got %v", notes)
+	}
+	replies := rec.texts(protocol.EventResponse)
+	if len(replies) == 0 || !strings.Contains(replies[0], "won't do it that way") {
+		t.Fatalf("expected an acknowledgement, got %q", replies)
+	}
+}
+
+// The guard that makes the grammar safe to put ahead of everything: with
+// nothing just finished, "no" is only a word and routes like any other message.
+func TestACorrectionWithNothingToCorrectIsJustAMessage(t *testing.T) {
+	store := testStore(t)
+	store.RecordProcess("open Notes", `[{"action":"wait","seconds":0.01}]`, true)
+
+	w, rec := learningWorker(t, store)
+	// lastRun deliberately unset — a fresh session.
+	w.Submit("no, that's wrong")
+	rec.waitForFinished(t)
+
+	after, _ := store.RecallProcess("open Notes")
+	if after.Failures != 0 {
+		t.Fatalf("nothing should have been demoted, got %d/%d",
+			after.Successes, after.Failures)
+	}
+}

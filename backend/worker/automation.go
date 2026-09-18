@@ -89,6 +89,11 @@ func (w *Worker) runAutomation(task string) {
 		return
 	}
 
+	// Whatever the user has said about how this should be done, folded in for
+	// the phases that ask a model. After replay, which wants the clean goal,
+	// and before the expensive paths, which are the ones that can act on it.
+	goal = w.withCorrections(goal)
+
 	// Phase 2: break what is left into pieces that are each one action, then
 	// plan and run each piece.
 	//

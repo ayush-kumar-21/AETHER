@@ -124,6 +124,8 @@ type Worker struct {
 	// What this task actually did, and whether it worked. Filed as procedural
 	// memory when the task ends — see episode.go.
 	episode episode
+	// The process that task filed, so "no, not like that" can point at it.
+	lastRun lastRun
 
 	// The confirmation handshake. The worker blocks on the channel; the
 	// frontend's answer releases it.

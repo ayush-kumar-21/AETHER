@@ -247,3 +247,107 @@ func (s *Store) AllProcesses() []Process {
 	}
 	return out
 }
+
+// ---------------------------------------------------------------------------
+// Corrections
+// ---------------------------------------------------------------------------
+
+const correctionSchema = `
+CREATE TABLE IF NOT EXISTS process_notes (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    key        TEXT    NOT NULL,
+    note       TEXT    NOT NULL,
+    created_at REAL    NOT NULL,
+    UNIQUE (key, note)
+);
+CREATE INDEX IF NOT EXISTS idx_process_notes_key ON process_notes (key);
+`
+
+// maxNotes caps how much guidance is carried into one attempt.
+//
+// These end up in a prompt, and a model handed nine contradictory instructions
+// about one button follows none of them. The newest few are the ones that
+// reflect what the user most recently found wrong.
+const maxNotes = 3
+
+// Demote records a failure against one specific way of doing something.
+//
+// The difference from [Store.RecordProcess] is that the caller already knows
+// *which* variant is wrong and does not have the steps to hand — this is what a
+// correction is. A task that ran to completion and was then told it was wrong
+// is a failure, whatever the exit status said, and this is the only way that
+// judgement reaches the score.
+func (s *Store) Demote(id int64) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	res, err := s.db.Exec(`
+		UPDATE processes SET failures = failures + 1, updated_at = ?
+		WHERE id = ?`, float64(time.Now().UnixNano())/1e9, id)
+	if err != nil {
+		return false
+	}
+	n, err := res.RowsAffected()
+	return err == nil && n > 0
+}
+
+// NoteCorrection files guidance for a kind of request.
+//
+// Keyed on the request rather than on the variant that was wrong, and
+// deliberately: the note is about what the *right* answer looks like, and the
+// variant it was said about is the one that is never going to be used again.
+// Attaching it there would file the lesson with the mistake.
+//
+// Duplicates collapse — being told the same thing twice is emphasis, not two
+// pieces of guidance.
+func (s *Store) NoteCorrection(task, note string) bool {
+	note = strings.TrimSpace(note)
+	key := processKey(task)
+	if note == "" || key == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, err := s.db.Exec(`
+		INSERT INTO process_notes (key, note, created_at) VALUES (?, ?, ?)
+		ON CONFLICT (key, note) DO UPDATE SET created_at = excluded.created_at`,
+		key, note, float64(time.Now().UnixNano())/1e9)
+	return err == nil
+}
+
+// NotesFor returns what the user has said about how this kind of request
+// should be carried out, newest first.
+//
+// Matched with the same fuzzy floor as [Store.RecallProcess], so guidance given
+// about one phrasing reaches the near-identical one — which is the whole point,
+// since nobody phrases the same request the same way twice.
+func (s *Store) NotesFor(task string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	key := processKey(task)
+	if key == "" {
+		return nil
+	}
+	rows, err := s.db.Query(`
+		SELECT key, note FROM process_notes ORDER BY created_at DESC`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+
+	var out []string
+	for rows.Next() {
+		var storedKey, note string
+		if err := rows.Scan(&storedKey, &note); err != nil {
+			continue
+		}
+		if similar.Ratio(key, storedKey) < processMatch {
+			continue
+		}
+		out = append(out, note)
+		if len(out) == maxNotes {
+			break
+		}
+	}
+	return out
+}

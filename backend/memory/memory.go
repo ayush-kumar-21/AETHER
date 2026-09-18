@@ -233,6 +233,10 @@ func Open(path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if _, err := db.Exec(correctionSchema); err != nil {
+		db.Close()
+		return nil, err
+	}
 
 	log.Printf("[aether] memory store ready at %s", path)
 	// The default treats every note as personal, which is the conservative
