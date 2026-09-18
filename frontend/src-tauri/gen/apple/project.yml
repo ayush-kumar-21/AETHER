@@ -39,6 +39,11 @@ targets:
     info:
       path: aether_iOS/Info.plist
       properties:
+        # Without this, canOpenURL answers false for every scheme and the
+        # Shortcuts check in Automation.swift can never succeed.
+        LSApplicationQueriesSchemes:
+          - shortcuts
+          - shortcuts-production
         LSRequiresIPhoneOS: true
         UILaunchStoryboardName: LaunchScreen
         UIRequiredDeviceCapabilities: [arm64, metal]

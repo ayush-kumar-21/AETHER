@@ -17,6 +17,7 @@
 //! target, mobile included.
 
 mod backend;
+mod ios;
 mod remote;
 
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -400,6 +401,9 @@ pub fn run() {
             remote_revoke,
             remote_connect,
             remote_disconnect,
+            ios::ios_available,
+            ios::ios_open_url,
+            ios::ios_run_shortcut,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Aether")

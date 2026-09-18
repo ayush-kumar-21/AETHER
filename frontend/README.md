@@ -131,9 +131,22 @@ That is a statement about *spawning*, not about Go. A future build can link the
 engine in-process instead (`go build -buildmode=c-archive`), which is how
 gomobile has always worked and which the split between `backend.rs` and
 `backend.ts` leaves room for — the vocabulary does not care where the lines
-come from. What no iOS build will ever do is the automation: there is no API
-for reading another app's screen or injecting touches, and that is a
-prohibition rather than a gap.
+come from. What no iOS build will ever do is *screen* automation: there is no
+API for reading another app's screen or injecting touches, and that is a
+prohibition rather than a gap. Swift does not lift it — there is no such API in
+any language.
+
+What iOS *does* sanction is in `gen/apple/Sources/aether/Automation.swift`:
+running the user's own Shortcuts by name, and opening apps by URL scheme. A
+Shortcut the user built can drive other apps, HomeKit and messages, because the
+user authorised it. Both are fire-and-forget — iOS backgrounds Aether to run
+them — so the only honest confirmation is that the system accepted the request.
+Anything that has to observe an outcome belongs on the desktop, over the link.
+
+Rust reaches the Swift through two `@_cdecl` symbols. They live in the *app*
+target while Tauri builds this crate as a `cdylib`, so `build.rs` marks them
+`-Wl,-U` to resolve at load time — see the comment there, including why
+`.cargo/config.toml` could not do it.
 
 Mobile therefore reaches a **desktop** engine rather than carrying its own —
 see `src-tauri/src/remote.rs` and

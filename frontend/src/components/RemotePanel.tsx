@@ -13,6 +13,7 @@
 import { For, Show, createSignal, onCleanup, onMount } from "solid-js";
 import type { JSX } from "solid-js";
 
+import * as ios from "../ios";
 import * as remote from "../remote";
 import { Icon } from "./Icon";
 
@@ -31,6 +32,12 @@ export function RemotePanel(): JSX.Element {
   // Host key and pairing code the user is joining *to*, on the client side.
   const [hostKey, setHostKey] = createSignal("");
   const [hostCode, setHostCode] = createSignal("");
+
+  // Only an iPhone or iPad has any of this; a Mac must not be offered a
+  // control it cannot honour.
+  const [onIos, setOnIos] = createSignal(false);
+  const [shortcut, setShortcut] = createSignal("");
+  const [shortcutInput, setShortcutInput] = createSignal("");
 
   const refresh = async () => {
     try {
@@ -59,6 +66,7 @@ export function RemotePanel(): JSX.Element {
 
   onMount(() => {
     void refresh();
+    void ios.available().then(setOnIos);
     // The code expires on its own in the shell; this is the visible half of
     // that. A code that has quietly died looks exactly like one that is broken.
     const tick = setInterval(() => {
@@ -252,6 +260,48 @@ export function RemotePanel(): JSX.Element {
           </button>
         </Show>
       </section>
+
+      <Show when={onIos()}>
+        <section class="remote-section">
+          <header>
+            <h3>On this iPhone</h3>
+          </header>
+          <p class="remote-note">
+            iOS does not let any app read another app's screen or tap for you —
+            that is why the automation runs on your desktop. What it does allow
+            is your own Shortcuts, which can drive apps, HomeKit and messages
+            because you built them.
+          </p>
+          <input
+            type="text"
+            class="remote-input"
+            placeholder="Shortcut name, exactly as in the Shortcuts app"
+            value={shortcut()}
+            onInput={(e) => setShortcut(e.currentTarget.value)}
+          />
+          <input
+            type="text"
+            class="remote-input"
+            placeholder="Input to pass it (optional)"
+            value={shortcutInput()}
+            onInput={(e) => setShortcutInput(e.currentTarget.value)}
+          />
+          <button
+            type="button"
+            class="remote-action"
+            disabled={busy() || !shortcut().trim()}
+            onClick={() =>
+              run(() => ios.runShortcut(shortcut().trim(), shortcutInput().trim()))
+            }
+          >
+            Run
+          </button>
+          <p class="remote-note">
+            Aether hands it to iOS and steps aside, so there is no result to
+            report back — only whether the system took it.
+          </p>
+        </section>
+      </Show>
 
       <p class="remote-note footnote">
         <Icon name="sources" size={13} /> A paired device can do anything you can

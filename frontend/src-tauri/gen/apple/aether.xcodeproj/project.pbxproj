@@ -19,6 +19,8 @@
 		C87B70DE213786B3C557F0F5 /* assets in Resources */ = {isa = PBXBuildFile; fileRef = 9604B8EE5BBD446E95F4F928 /* assets */; };
 		CAE82E2185C71D0C4FF55053 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 5CAF3176E9DB8C62CB21B7CA /* Metal.framework */; };
 		D4D9059E12B77023A6FE0E69 /* main.mm in Sources */ = {isa = PBXBuildFile; fileRef = A44194DF331385423E1E2190 /* main.mm */; };
+		D79DBC3993FB4A350AA5349F /* Automation.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74F1F99C09F64765FA974DD2 /* Automation.swift */; };
+		DA35CB7F31572579788C9C7F /* libapp.a in Resources */ = {isa = PBXBuildFile; fileRef = 56052A99940467FF1C80A8BE /* libapp.a */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -27,7 +29,9 @@
 		1D931FD8CC348074919D3DED /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		2FFC918B810B4421E6312907 /* LaunchScreen.storyboard */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; path = LaunchScreen.storyboard; sourceTree = "<group>"; };
 		520EB04387ECFAF2BC4E414C /* aether_iOS.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = aether_iOS.entitlements; sourceTree = "<group>"; };
+		56052A99940467FF1C80A8BE /* libapp.a */ = {isa = PBXFileReference; lastKnownFileType = archive.ar; path = libapp.a; sourceTree = "<group>"; };
 		5CAF3176E9DB8C62CB21B7CA /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		74F1F99C09F64765FA974DD2 /* Automation.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Automation.swift; sourceTree = "<group>"; };
 		83BCE200F1FDB62A94F03CB0 /* backend.rs */ = {isa = PBXFileReference; path = backend.rs; sourceTree = "<group>"; };
 		8950D8B8AD3E0BE98BE68CFC /* UIKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = UIKit.framework; path = System/Library/Frameworks/UIKit.framework; sourceTree = SDKROOT; };
 		8B729E37D8134CF6AFE2854A /* bindings.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = bindings.h; sourceTree = "<group>"; };
@@ -37,6 +41,8 @@
 		AB836DF1FAB7F357CDD87157 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
 		B6B4E59F32E3A19F9F373659 /* CoreGraphics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreGraphics.framework; path = System/Library/Frameworks/CoreGraphics.framework; sourceTree = SDKROOT; };
 		BB9916F22597FA696EEEB98D /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		CA14F19D750F5368F4E907DE /* remote.rs */ = {isa = PBXFileReference; path = remote.rs; sourceTree = "<group>"; };
+		D46E0A99F387BE278E14735A /* ios.rs */ = {isa = PBXFileReference; path = ios.rs; sourceTree = "<group>"; };
 		D707470FCF33BF06AABAD124 /* WebKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = WebKit.framework; path = System/Library/Frameworks/WebKit.framework; sourceTree = SDKROOT; };
 		E1418BC4FD1A20C565E57AE7 /* MetalKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = MetalKit.framework; path = System/Library/Frameworks/MetalKit.framework; sourceTree = SDKROOT; };
 		E39E29D3D7E8571BF7303227 /* main.rs */ = {isa = PBXFileReference; path = main.rs; sourceTree = "<group>"; };
@@ -77,6 +83,14 @@
 			name = Frameworks;
 			sourceTree = "<group>";
 		};
+		4A7B272C2ABC625D1F2F7A95 /* debug */ = {
+			isa = PBXGroup;
+			children = (
+				56052A99940467FF1C80A8BE /* libapp.a */,
+			);
+			path = debug;
+			sourceTree = "<group>";
+		};
 		57AC3D7461CF68180D2C87E2 /* bindings */ = {
 			isa = PBXGroup;
 			children = (
@@ -111,6 +125,7 @@
 		A94CBC31C89AE1E5788D5310 /* Externals */ = {
 			isa = PBXGroup;
 			children = (
+				C6438C660B1D2E1356AE2480 /* arm64 */,
 			);
 			path = Externals;
 			sourceTree = "<group>";
@@ -118,6 +133,7 @@
 		B325071331EFE4D8CAF1E8CD /* aether */ = {
 			isa = PBXGroup;
 			children = (
+				74F1F99C09F64765FA974DD2 /* Automation.swift */,
 				A44194DF331385423E1E2190 /* main.mm */,
 				57AC3D7461CF68180D2C87E2 /* bindings */,
 			);
@@ -128,8 +144,10 @@
 			isa = PBXGroup;
 			children = (
 				83BCE200F1FDB62A94F03CB0 /* backend.rs */,
+				D46E0A99F387BE278E14735A /* ios.rs */,
 				A6B799D472AEAAF1EAB38851 /* lib.rs */,
 				E39E29D3D7E8571BF7303227 /* main.rs */,
+				CA14F19D750F5368F4E907DE /* remote.rs */,
 			);
 			name = src;
 			path = ../../src;
@@ -144,12 +162,27 @@
 			path = aether_iOS;
 			sourceTree = "<group>";
 		};
+		C6438C660B1D2E1356AE2480 /* arm64 */ = {
+			isa = PBXGroup;
+			children = (
+				4A7B272C2ABC625D1F2F7A95 /* debug */,
+			);
+			path = arm64;
+			sourceTree = "<group>";
+		};
 		E93736B00CF43F6DA552C7DA /* Sources */ = {
 			isa = PBXGroup;
 			children = (
 				B325071331EFE4D8CAF1E8CD /* aether */,
 			);
 			path = Sources;
+			sourceTree = "<group>";
+		};
+		"TEMP_2C7E078A-4391-4E20-A819-DFDFE75E6CFD" /* x86_64 */ = {
+			isa = PBXGroup;
+			children = (
+			);
+			path = x86_64;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -213,6 +246,7 @@
 				5ADB9E0A3961DAEE40E350B3 /* Assets.xcassets in Resources */,
 				6559EE45183BC685DB9997B9 /* LaunchScreen.storyboard in Resources */,
 				C87B70DE213786B3C557F0F5 /* assets in Resources */,
+				DA35CB7F31572579788C9C7F /* libapp.a in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -247,6 +281,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D79DBC3993FB4A350AA5349F /* Automation.swift in Sources */,
 				D4D9059E12B77023A6FE0E69 /* main.mm in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
