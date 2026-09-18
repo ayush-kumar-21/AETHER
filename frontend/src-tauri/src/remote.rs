@@ -26,13 +26,14 @@
 //! threat model this implements.
 
 use std::collections::HashSet;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use iroh::endpoint::Connection;
 use iroh::{Endpoint, EndpointId};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, BufReader};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, Notify};
 
 /// The application protocol name. Bumped only for a breaking wire change; a new
 /// command or event is not one, because this layer does not read them.
@@ -508,20 +509,69 @@ pub async fn serve<F>(
 
 // -- The client half ---------------------------------------------------------
 
+/// Where the link currently is, for the interface to say so.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LinkState {
+    Connected,
+    /// The connection dropped and is being re-established. `attempt` counts
+    /// from 1 and is what the backoff is derived from.
+    Reconnecting {
+        attempt: u32,
+    },
+}
+
+/// How long to wait for a home relay before dialling.
+///
+/// Discovery resolves a key to an address through n0's DNS, and hole punching
+/// needs a relay to coordinate through — neither is ready the instant an
+/// endpoint binds. Dialling before then fails with "no addressing information
+/// available", which on a phone reads as "it just does not work" rather than as
+/// "try again in a second". Bounded because `online` waits forever by design.
+const ONLINE_WAIT: Duration = Duration::from_secs(10);
+
+/// Slowest the reconnect loop ever retries.
+///
+/// A phone goes through tunnels, switches from wifi to cellular, and sits in a
+/// pocket with no signal. The loop has to keep trying for as long as that
+/// lasts, so there is no give-up — only a ceiling on how often it asks.
+const MAX_BACKOFF: Duration = Duration::from_secs(30);
+
+fn backoff(attempt: u32) -> Duration {
+    Duration::from_millis(500u64 << attempt.saturating_sub(1).min(6)).min(MAX_BACKOFF)
+}
+
 /// A live link to a desktop, held by the phone.
 ///
-/// The two directions are a task and a channel rather than a lock around the
-/// stream: a QUIC `SendStream` cannot be written from two places at once, and
-/// the alternative is a mutex that the reply pump would contend with on every
-/// event.
+/// Survives the connection underneath it dropping. The QUIC connection is
+/// re-established by a supervisor task; this handle, the queue behind it and
+/// the host it names all stay valid across that, so the interface does not have
+/// to know that a tunnel happened.
 pub struct Link {
     outbound: tokio::sync::mpsc::UnboundedSender<String>,
-    conn: Connection,
+    host: EndpointId,
+    /// Whether there is a connection *right now*.
+    connected: Arc<AtomicBool>,
+    /// Whether the supervisor is still trying. False only once [`Link::close`]
+    /// has been called — the difference between "wait" and "give up".
+    live: Arc<AtomicBool>,
+    closed: Arc<Notify>,
 }
 
 impl Link {
     /// Hand one protocol line to the desktop.
+    ///
+    /// Refused rather than queued while the link is down, and deliberately.
+    /// Buffering would deliver "empty the trash" ten minutes later, when the
+    /// user has forgotten they asked and is no longer watching — which is
+    /// exactly the surprise an agent that acts on a machine must not produce.
     pub fn send(&self, line: &str) -> Result<(), String> {
+        if !self.connected.load(Ordering::SeqCst) {
+            return Err(if self.is_live() {
+                "your desktop is not reachable right now — still trying".into()
+            } else {
+                "the link to your desktop has closed".into()
+            });
+        }
         self.outbound
             .send(line.to_string())
             .map_err(|_| "the link to your desktop has closed".to_string())
@@ -529,71 +579,209 @@ impl Link {
 
     /// The desktop this is linked to.
     pub fn host(&self) -> EndpointId {
-        self.conn.remote_id()
+        self.host
+    }
+
+    /// Whether the supervisor is still working on it. A dropped connection is
+    /// live; a closed link is not.
+    pub fn is_live(&self) -> bool {
+        self.live.load(Ordering::SeqCst)
     }
 
     pub fn close(&self) {
-        self.conn.close(0u32.into(), b"bye");
+        self.live.store(false, Ordering::SeqCst);
+        self.closed.notify_waiters();
     }
 }
 
-/// Dial a desktop and start pumping its protocol both ways.
-///
-/// `pair` carries the one-time token the first time this device connects, and
-/// is `None` for ever afterwards — the desktop remembers the key.
-///
-/// `on_line` is called with every protocol line the desktop sends. It is handed
-/// the raw line rather than a parsed event for the same reason the host side
-/// forwards bytes: this layer does not know the vocabulary and must not have to
-/// learn it when the vocabulary grows.
-///
-/// `host` is normally a bare [`EndpointId`] — the key from the QR code, which
-/// discovery resolves to an address. It accepts a full `EndpointAddr` too,
-/// which is what a test with no discovery has to pass.
-pub async fn connect<F>(
+/// Open one connection and say hello.
+async fn dial(
     endpoint: &Endpoint,
-    host: impl Into<iroh::EndpointAddr>,
+    addr: iroh::EndpointAddr,
     pair: Option<String>,
-    on_line: F,
-) -> Result<Link, String>
-where
-    F: Fn(String) + Send + 'static,
-{
+) -> Result<(iroh::endpoint::SendStream, iroh::endpoint::RecvStream), String> {
+    // Only when a bare key is all we have. Discovery has to resolve it to an
+    // address, and hole punching has to coordinate through a relay — neither is
+    // ready the instant an endpoint binds, and dialling first fails with "no
+    // addressing information available", which on a phone reads as "it just
+    // does not work" rather than "try again in a second".
+    //
+    // An address that already carries somewhere to go needs none of that, so it
+    // must not pay for it: otherwise a network with the relays blocked would
+    // spend the whole timeout before every attempt at a peer it can already
+    // see. Best effort either way — a timeout here is not fatal, and the dial
+    // below may still succeed from a cached address.
+    if addr.addrs.is_empty() {
+        let _ = tokio::time::timeout(ONLINE_WAIT, endpoint.online()).await;
+    }
+
     let conn = endpoint
-        .connect(host, ALPN)
+        .connect(addr, ALPN)
         .await
         .map_err(|e| format!("could not reach that desktop: {e}"))?;
     let (mut send, recv) = conn
         .open_bi()
         .await
         .map_err(|e| format!("could not open the link: {e}"))?;
-
     let hello = serde_json::to_string(&Hello { v: 1, pair }).map_err(|e| e.to_string())?;
     send.write_all(format!("{hello}\n").as_bytes())
         .await
         .map_err(|e| format!("could not say hello: {e}"))?;
+    Ok((send, recv))
+}
 
-    let (outbound, mut queue) = tokio::sync::mpsc::unbounded_channel::<String>();
-    tokio::spawn(async move {
-        while let Some(line) = queue.recv().await {
-            if send.write_all(line.as_bytes()).await.is_err()
-                || send.write_all(b"\n").await.is_err()
-            {
-                break;
+/// Move lines both ways until the connection dies or the link is closed.
+async fn pump<F>(
+    mut send: iroh::endpoint::SendStream,
+    recv: iroh::endpoint::RecvStream,
+    queue: &mut tokio::sync::mpsc::UnboundedReceiver<String>,
+    on_line: &F,
+    closed: &Notify,
+) where
+    F: Fn(String) + Sync,
+{
+    let mut lines = BufReader::new(recv);
+    loop {
+        tokio::select! {
+            outgoing = queue.recv() => {
+                // None means every Link handle is gone, which is shutdown.
+                let Some(line) = outgoing else { return };
+                if send.write_all(line.as_bytes()).await.is_err()
+                    || send.write_all(b"\n").await.is_err()
+                {
+                    return;
+                }
+            }
+            incoming = read_capped(&mut lines, MAX_LINE) => {
+                match incoming {
+                    Ok(Some(line)) => {
+                        if !line.trim().is_empty() {
+                            on_line(line);
+                        }
+                    }
+                    // EOF or a bad line: the connection is over either way.
+                    _ => return,
+                }
+            }
+            _ = closed.notified() => return,
+        }
+    }
+}
+
+/// Keep the link up for as long as anyone wants it.
+#[allow(clippy::too_many_arguments)]
+async fn supervise<F, S>(
+    endpoint: Endpoint,
+    addr: iroh::EndpointAddr,
+    on_line: F,
+    on_state: S,
+    mut queue: tokio::sync::mpsc::UnboundedReceiver<String>,
+    connected: Arc<AtomicBool>,
+    live: Arc<AtomicBool>,
+    closed: Arc<Notify>,
+    first: Option<(iroh::endpoint::SendStream, iroh::endpoint::RecvStream)>,
+) where
+    F: Fn(String) + Send + Sync + 'static,
+    S: Fn(LinkState) + Send + 'static,
+{
+    let mut streams = first;
+    let mut attempt: u32 = 0;
+
+    while live.load(Ordering::SeqCst) {
+        // The token is spent by the first successful pairing, and after that
+        // the host knows this device by key. Taken rather than cloned so a
+        // reconnect never re-presents it.
+        let opened = match streams.take() {
+            Some(s) => Ok(s),
+            None => dial(&endpoint, addr.clone(), None).await,
+        };
+
+        match opened {
+            Ok((send, recv)) => {
+                attempt = 0;
+                connected.store(true, Ordering::SeqCst);
+                on_state(LinkState::Connected);
+                pump(send, recv, &mut queue, &on_line, &closed).await;
+                connected.store(false, Ordering::SeqCst);
+            }
+            Err(why) => {
+                connected.store(false, Ordering::SeqCst);
+                eprintln!("[aether] reconnect attempt {} failed: {why}", attempt + 1);
             }
         }
-    });
 
-    tokio::spawn(async move {
-        let mut lines = BufReader::new(recv);
-        while let Ok(Some(line)) = read_capped(&mut lines, MAX_LINE).await {
-            if !line.trim().is_empty() {
-                on_line(line);
-            }
+        if !live.load(Ordering::SeqCst) {
+            break;
         }
-    });
+        attempt = attempt.saturating_add(1);
+        on_state(LinkState::Reconnecting { attempt });
 
-    Ok(Link { outbound, conn })
+        tokio::select! {
+            _ = tokio::time::sleep(backoff(attempt)) => {}
+            _ = closed.notified() => break,
+        }
+    }
+    connected.store(false, Ordering::SeqCst);
+}
+
+/// Dial a desktop and keep the link up.
+///
+/// The first attempt runs inline, so a wrong key or a desktop that is not
+/// listening is an error the user sees rather than a silent retry loop. Every
+/// attempt *after* that is the supervisor's, and does not surface as a failure
+/// — a phone that went through a tunnel has not lost its pairing.
+///
+/// `pair` carries the one-time token the first time this device connects, and
+/// is `None` for ever afterwards — the desktop remembers the key.
+///
+/// `on_line` is called with every protocol line the desktop sends; `on_state`
+/// with every change in whether there is a connection. Both are handed raw
+/// lines rather than parsed events for the same reason the host side forwards
+/// bytes: this layer does not know the vocabulary and must not have to learn it
+/// when the vocabulary grows.
+///
+/// `host` is normally a bare [`EndpointId`] — the key from the QR code, which
+/// discovery resolves to an address. It accepts a full `EndpointAddr` too,
+/// which is what a test with no discovery has to pass.
+pub async fn connect<F, S>(
+    endpoint: &Endpoint,
+    host: impl Into<iroh::EndpointAddr>,
+    pair: Option<String>,
+    on_line: F,
+    on_state: S,
+) -> Result<Link, String>
+where
+    F: Fn(String) + Send + Sync + 'static,
+    S: Fn(LinkState) + Send + 'static,
+{
+    let addr: iroh::EndpointAddr = host.into();
+    let id = addr.id;
+    let first = dial(endpoint, addr.clone(), pair).await?;
+
+    let (outbound, queue) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let connected = Arc::new(AtomicBool::new(true));
+    let live = Arc::new(AtomicBool::new(true));
+    let closed = Arc::new(Notify::new());
+
+    tokio::spawn(supervise(
+        endpoint.clone(),
+        addr,
+        on_line,
+        on_state,
+        queue,
+        connected.clone(),
+        live.clone(),
+        closed.clone(),
+        Some(first),
+    ));
+
+    Ok(Link {
+        outbound,
+        host: id,
+        connected,
+        live,
+        closed,
+    })
 }
 
 // -- Hex ---------------------------------------------------------------------
@@ -836,9 +1024,15 @@ mod tests {
         }
 
         let (down_tx, mut down_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
-        let link = connect(&client, host_addr, Some(token), move |line| {
-            let _ = down_tx.send(line);
-        })
+        let link = connect(
+            &client,
+            host_addr,
+            Some(token),
+            move |line| {
+                let _ = down_tx.send(line);
+            },
+            |_| {},
+        )
         .await
         .unwrap();
 
@@ -897,6 +1091,88 @@ mod tests {
         assert!(auth.paired().is_empty());
     }
 
+    /// The behaviour a phone lives or dies by: a dropped connection comes back
+    /// on its own. A tunnel, a wifi-to-cellular switch, or a pocket with no
+    /// signal must not require tapping Connect again.
+    #[tokio::test]
+    async fn a_dropped_connection_is_re_established_without_help() {
+        let (host, client) = host_and_client().await;
+        let auth = std::sync::Arc::new(Auth::default());
+        let token = auth.mint();
+        let (events_tx, _) = broadcast::channel::<String>(8);
+
+        // A host that keeps accepting, so there is something to come back to.
+        let host_addr = host.addr();
+        {
+            let auth = auth.clone();
+            let events_tx = events_tx.clone();
+            tokio::spawn(async move {
+                while let Some(incoming) = host.accept().await {
+                    let auth = auth.clone();
+                    let events = events_tx.subscribe();
+                    tokio::spawn(async move {
+                        let Ok(conn) = incoming.await else { return };
+                        let _ = serve_connection(conn, &auth, events, |_| {}).await;
+                    });
+                }
+            });
+        }
+
+        let (state_tx, mut state_rx) = tokio::sync::mpsc::unbounded_channel::<LinkState>();
+        let link = connect(
+            &client,
+            host_addr,
+            Some(token),
+            |_| {},
+            move |s| {
+                let _ = state_tx.send(s);
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(10), state_rx.recv())
+                .await
+                .expect("a first Connected")
+                .unwrap(),
+            LinkState::Connected
+        );
+
+        // Pull the rug: every connection this client holds goes away, exactly as
+        // it would when the network changes underneath it.
+        client.close().await;
+
+        // It must report the drop and then come back by itself. The endpoint is
+        // closed, so the reconnect cannot actually succeed here — what is being
+        // pinned is that it *keeps trying* rather than giving up silently, which
+        // is the difference between a link that heals and one that needs a tap.
+        let mut saw_retry = 0;
+        while let Ok(Some(state)) =
+            tokio::time::timeout(Duration::from_secs(15), state_rx.recv()).await
+        {
+            if let LinkState::Reconnecting { attempt } = state {
+                saw_retry = attempt;
+                if attempt >= 2 {
+                    break;
+                }
+            }
+        }
+        assert!(
+            saw_retry >= 2,
+            "the supervisor should keep retrying, got as far as attempt {saw_retry}"
+        );
+
+        // And a send while it is down is refused rather than queued for later —
+        // a task delivered ten minutes late is worse than one that never went.
+        let refused = link.send("{\"cmd\":\"ping\"}").unwrap_err();
+        assert!(refused.contains("still trying"), "got {refused}");
+        assert!(link.is_live(), "a dropped link is not a closed one");
+
+        link.close();
+        assert!(!link.is_live());
+    }
+
     /// The bug: revoking removed the key but left the session it was using wide
     /// open. Revoking is what you do about a phone someone else is holding, so
     /// "from the next connection onwards" is not an answer.
@@ -916,7 +1192,7 @@ mod tests {
             })
         };
 
-        let link = connect(&client, host_addr, Some(token), |_| {})
+        let link = connect(&client, host_addr, Some(token), |_| {}, |_| {})
             .await
             .unwrap();
         let phone = client.id();

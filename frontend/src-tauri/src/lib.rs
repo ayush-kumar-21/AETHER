@@ -299,16 +299,38 @@ async fn remote_connect(
     let client = endpoint_for(&app).await?;
 
     let handle = app.clone();
-    let link = remote::connect(&client, host, pair, move |line| {
-        // Straight onto the same channel the local engine's lines arrive on.
-        // `backend.ts` cannot tell the difference and must not need to.
-        match serde_json::from_str::<serde_json::Value>(&line) {
-            Ok(value) if value.is_object() => {
-                let _ = tauri::Emitter::emit(&handle, backend::EVENT, value);
+    let announce = app.clone();
+    let link = remote::connect(
+        &client,
+        host,
+        pair,
+        move |line| {
+            // Straight onto the same channel the local engine's lines arrive
+            // on. `backend.ts` cannot tell the difference and must not need to.
+            match serde_json::from_str::<serde_json::Value>(&line) {
+                Ok(value) if value.is_object() => {
+                    let _ = tauri::Emitter::emit(&handle, backend::EVENT, value);
+                }
+                _ => eprintln!("[aether] unparseable line from the desktop: {line}"),
             }
-            _ => eprintln!("[aether] unparseable line from the desktop: {line}"),
-        }
-    })
+        },
+        move |state| {
+            // Reported as narration rather than as an error: a phone that went
+            // through a tunnel has not lost its pairing, and a red orb would
+            // say it had.
+            let text = match state {
+                remote::LinkState::Connected => "Back in touch with your desktop.".to_string(),
+                remote::LinkState::Reconnecting { attempt } => {
+                    format!("Lost touch with your desktop — reconnecting (attempt {attempt}) …")
+                }
+            };
+            let _ = tauri::Emitter::emit(
+                &announce,
+                backend::EVENT,
+                serde_json::json!({ "event": "status_update", "text": text }),
+            );
+        },
+    )
     .await?;
 
     let host = link.host().to_string();

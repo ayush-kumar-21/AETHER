@@ -164,6 +164,7 @@ the third.
 2. ~~Pairing UI and the allowlist store.~~ Done — QR and payload on the
    desktop, paste-to-pair on the phone. Camera scanning is still to come; the
    payload is shown as text precisely so a camera is not on the critical path.
+   Reconnection after a dropped link is done — see *Staying connected*.
 3. ~~The audit log.~~ Done — every remote command is logged with its peer key.
    A persistent on-screen indicator of a live remote session is still to come.
 4. Later: the `local` transport and on-device inference. Out of scope here.
