@@ -165,6 +165,40 @@ npm run tauri android dev    # needs ANDROID_HOME and NDK_HOME
 npm run tauri ios dev        # needs Xcode and a signed-in Apple ID
 ```
 
+**iOS runs.** Verified on a simulator: the app launches, the bar renders, and
+with no engine on the device it says so and points at the Devices tab. Two
+crashes had to be fixed to get there, both ours and both invisible to every
+check in the repo — see *Running without a signing identity* below.
+
+### Running without a signing identity
+
+`tauri ios dev` archives, and archiving needs a development team, so it cannot
+put the app on a simulator either. A simulator build does not need signing, and
+this is the way round it:
+
+```bash
+cargo build --lib --target aarch64-apple-ios-sim
+cp target/aarch64-apple-ios-sim/debug/libaether_lib.a \
+   gen/apple/Externals/arm64/debug/libapp.a
+# then, with the 'Build Rust Code' script phase removed from the project:
+xcodebuild build -project gen/apple/aether.xcodeproj -scheme aether_iOS \
+  -destination "generic/platform=iOS Simulator" -configuration debug \
+  CODE_SIGNING_ALLOWED=NO
+xcrun simctl install booted <path>/Aether.app
+xcrun simctl launch booted com.aether.agent
+```
+
+The script phase has to go because it shells out to `tauri ios xcode-script`,
+which connects back to an RPC server the parent `tauri ios dev` hosts and fails
+standalone. Pre-building `libapp.a` is what replaces it.
+
+A phone has no console, so `run()` installs a panic hook on mobile that writes
+to `tmp/aether-panic.log` in the app container — reachable with
+`xcrun simctl get_app_container <sim> com.aether.agent data`. That file is the
+only reason the two crashes below were findable: `mobile_entry_point` is called
+from UIKit's `did_finish_launching`, an `extern "C"` frame a panic cannot unwind
+through, so the process aborts with SIGABRT and the message goes nowhere.
+
 **iOS compiles and links**, verified against a real `xcodebuild`. Getting there
 needed three upstream patches: iroh 1.2's dependency tree assumes "Apple" means
 macOS in three places, and the iOS SDK ships the same SystemConfiguration

@@ -376,6 +376,28 @@ fn remote_revoke(app: AppHandle, endpoint_id: String) -> Result<bool, String> {
 /// calls it directly.
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // On a phone there is no terminal. `mobile_entry_point` is called from
+    // UIKit's `did_finish_launching`, which is an `extern "C"` frame — a panic
+    // cannot unwind through it, so the process aborts with SIGABRT and the
+    // message goes to a stderr nobody is reading. This writes it somewhere a
+    // crash can be read back from instead.
+    #[cfg(mobile)]
+    std::panic::set_hook(Box::new(|info| {
+        // Appended, not written: a panic unwinding through a destructor that
+        // also panics produces a second one, and overwriting loses the first —
+        // which is the only one that says what actually went wrong.
+        use std::io::Write;
+        let path = std::env::temp_dir().join("aether-panic.log");
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+        {
+            let _ = writeln!(f, "{info}");
+        }
+        eprintln!("[aether] panicked: {info}");
+    }));
+
     tauri::Builder::default()
         .manage(backend::Backend::default())
         .setup(|app| {

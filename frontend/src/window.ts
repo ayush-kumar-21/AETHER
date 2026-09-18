@@ -49,14 +49,24 @@ interface Rect {
 
 const win = getCurrentWindow();
 
-/// True until a reshape is refused.
+/// On a phone the web view *is* the window: there is no frame to move.
 ///
-/// The mobile web view is the window — there is no frame to move and the calls
-/// are not implemented — and `npm run dev` in a browser has no shell at all.
-/// Detected by trying once rather than by asking the platform its name, which
-/// would cost a plugin and a permission to learn something the first call
-/// already tells us.
-let reshapeable = "__TAURI_INTERNALS__" in window;
+/// Checked up front rather than by trying, because trying is fatal. tao's iOS
+/// monitor handle may only be touched on the main thread, and every call from
+/// here arrives on the IPC worker — so a single `currentMonitor()` aborts the
+/// app during launch with "`MonitorHandle` methods can only be run on the main
+/// thread on iOS". A guard that flips after the first failure never gets the
+/// chance.
+///
+/// The user agent rather than the shell, because asking the shell is
+/// asynchronous and the first layout happens before an answer could arrive.
+/// Being wrong costs a window that does not resize, which on a phone is the
+/// correct behaviour anyway.
+const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
+/// True until a reshape is refused. False from the start where reshaping is not
+/// a thing — mobile, and `npm run dev` in a browser with no shell at all.
+let reshapeable = "__TAURI_INTERNALS__" in window && !mobile;
 
 /// The last panel height reported, remembered because the morph interpolates
 /// *from* the command bar's frame — and the bar's height is whatever the reply
@@ -79,6 +89,8 @@ let workArea: Rect | null = null;
 /// sits a menu bar's height too high.
 async function area(): Promise<Rect> {
   if (workArea) return workArea;
+  // Never ask on a phone. This is the call that aborts the app; see `mobile`.
+  if (!reshapeable) return { x: 0, y: 0, width: 1440, height: 900 };
   const monitor = await currentMonitor();
   if (!monitor) {
     // No monitor to ask (headless, or a browser tab). A plausible rectangle
@@ -272,12 +284,16 @@ export async function watchTheme(apply: (dark: boolean) => void): Promise<void> 
     window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
   let theme: Theme | null = null;
   try {
-    theme = await win.theme();
+    // Skipped on mobile for the same reason as the monitor: a window query
+    // that has to be on the main thread is an abort, not an exception, so a
+    // try/catch would not save it.
+    if (!mobile) theme = await win.theme();
   } catch {
     // No shell. The media query is the same answer by another route.
   }
   apply((theme ?? fromMedia()) === "dark");
   try {
+    if (mobile) throw new Error("watch the media query instead");
     await win.onThemeChanged(({ payload }) => apply(payload === "dark"));
   } catch {
     window
